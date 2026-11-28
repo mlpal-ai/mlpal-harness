@@ -72,7 +72,13 @@ function vendored(dir: string | null, opts: HomeTrustOptions): HomeTrust {
     } catch {
       return { trusted: false, why: `${path} cannot be checked` };
     }
-    if (s.uid !== 0 || (s.mode & 0o022) !== 0) return { trusted: false, why: "installed under ~/.yodex/hops by this user (the catalog), not vendored by the image" };
+    if (!rootOwnedReadOnly(s)) return { trusted: false, why: "installed under ~/.yodex/hops by this user (the catalog), not vendored by the image" };
   }
   return { trusted: true, why: "vendored" };
+}
+
+/** The ownership test every vendored check shares (the HOP's tree, a pinned interpreter and its directory): owned by
+ *  root and writable by no group or other. */
+export function rootOwnedReadOnly(s: { uid: number; mode: number }): boolean {
+  return s.uid === 0 && (s.mode & 0o022) === 0;
 }

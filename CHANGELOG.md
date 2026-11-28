@@ -40,6 +40,14 @@
   `CONTROL` (now exported from the protocol's wire half), plus no tab or newline: a bidi override or isolate, a
   zero-width space or a BOM fails the load and `yodex hop lint`. A zero-width joiner and a soft hyphen pass, as they
   do in a display title.
+- HOP 0.2.9 review T1: a vendored HOP's home script (`createHomeScriptRunner({pinned: true})`, `display/home-isolate.ts`)
+  runs an interpreter found only in a root-owned, read-only PATH directory (the file too, the same test as the
+  vendored tree, `rootOwnedReadOnly`), by absolute path; Python with `-s -E`, bash with `--noprofile --norc`; `PYTHON*`,
+  `NODE_OPTIONS`, `NODE_PATH`, `BASH_ENV`, `ENV`, `LD_PRELOAD`, `LD_LIBRARY_PATH`, `LD_AUDIT` and `DYLD_*` removed from
+  its environment. None found, or an extensionless executable: `interpreter_not_trusted`, nothing started. The deny
+  rules judge both the author's line and the pinned one. NOT closed: the commands the script starts (`mlpal`) still
+  resolve from the session's PATH, a person-writable CLI in the workspace image, as every agent CLI call does; the
+  closure is a root-owned CLI in the image plus a pinned PATH for vendored scripts (recorded follow-up).
 - Protocol: capability `hop_home`; `get_home {requestId, hop?}` → `home {requestId, hop, starters, blocks}`, then
   `home_update {hop, block}`; `HomeBlock`, `HomeView`, `HopUiView`, `HOME_LIMITS` (`home.ts`); a display's `source.by`
   may be `host`, with `origin: "home"` exactly then.

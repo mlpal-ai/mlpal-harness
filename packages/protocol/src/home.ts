@@ -50,10 +50,12 @@ export interface HopUiView {
  * - `invalid_block`: the object is not `{kind, spec, fallback, as_of?}`, or its block fails the Show checks.
  * - `kind_mismatch`: the block declares a `kind` in hop.yaml and the script printed another one.
  * - `denied`: the HOP's permission rules refuse running it.
+ * - `interpreter_not_trusted`: a vendored HOP's script found no root-owned, read-only interpreter on PATH (or is not a
+ *   .py or .sh file), so it was not run.
  * - `sandbox`: the sandbox took back something it wrote where a command may not write.
  * - `not_started`: it could not be started (no interpreter, the file is gone).
  */
-export type HomeRefreshError = "timeout" | "exit_nonzero" | "output_too_large" | "not_json" | "invalid_block" | "kind_mismatch" | "denied" | "sandbox" | "not_started";
+export type HomeRefreshError = "timeout" | "exit_nonzero" | "output_too_large" | "not_json" | "invalid_block" | "kind_mismatch" | "denied" | "interpreter_not_trusted" | "sandbox" | "not_started";
 
 /**
  * One home block as the client draws it.
