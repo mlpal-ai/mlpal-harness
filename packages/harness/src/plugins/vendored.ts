@@ -26,6 +26,12 @@ export interface VendoredOptions {
 
 const MAX_TREE_ENTRIES = 5_000;
 
+/** The ownership test every vendored check shares (a tree here, a home script's pinned interpreter and its directory):
+ *  owned by root and writable by no group or other. */
+export function rootOwnedReadOnly(s: { uid: number; mode: number }): boolean {
+  return s.uid === 0 && (s.mode & 0o022) === 0;
+}
+
 export function vendoredTree(dir: string, opts: VendoredOptions = {}): VendoredCheck {
   const uid = opts.uid ?? process.getuid?.();
   if (uid === undefined) return { vendored: false, why: "file ownership cannot be checked on this platform" };
@@ -47,7 +53,7 @@ export function vendoredTree(dir: string, opts: VendoredOptions = {}): VendoredC
     } catch {
       return { vendored: false, why: `${path} cannot be checked` };
     }
-    if (s.uid !== 0 || (s.mode & 0o022) !== 0) return { vendored: false, why: "written by this user, not vendored by the image", byUser: true };
+    if (!rootOwnedReadOnly(s)) return { vendored: false, why: "written by this user, not vendored by the image", byUser: true };
   }
   return { vendored: true };
 }
@@ -71,7 +77,7 @@ export function vendoredPackHashes(o: { file?: string; uid?: number; stat?: (pat
   try {
     for (let p = file; ; p = dirname(p)) {
       const s = stat(p);
-      if (s.uid !== 0 || (s.mode & 0o022) !== 0) return {};
+      if (!rootOwnedReadOnly(s)) return {};
       if (dirname(p) === p) break;
     }
     const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;

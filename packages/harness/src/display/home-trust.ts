@@ -52,3 +52,7 @@ function vendored(dir: string | null, opts: HomeTrustOptions): HomeTrust {
   if (v.vendored) return { trusted: true, why: "vendored" };
   return { trusted: false, why: v.byUser ? "installed under ~/.yodex/hops by this user (the catalog), not vendored by the image" : v.why };
 }
+
+/** The ownership test every vendored check shares (plugins/vendored.ts): the HOP's tree, a pinned interpreter and its
+ *  directory. */
+export { rootOwnedReadOnly } from "../plugins/vendored";

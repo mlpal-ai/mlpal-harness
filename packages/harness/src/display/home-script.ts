@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { HOME_LIMITS, SYSTEM, type HomeRefreshError } from "@mlpal/harness-protocol";
 import { createPolicy } from "../permission/engine";
 import { scriptCommand } from "../profile/ui";
+import { type PinOptions, pinnedCommand, scrubForIsolation } from "./home-isolate";
 import { type ExecPolicy, killProcessGroup, leaseFor } from "../tools/types";
 
 /**
@@ -43,6 +44,11 @@ export interface HomeScriptRunnerOptions {
   deny?: readonly string[];
   timeoutMs?: number;
   maxBytes?: number;
+  /** A vendored HOP's scripts (home-isolate.ts): the interpreter pinned to a root-owned one and run without the
+   *  person's hooks. Off for a `--hop <dir>` HOP, the person's own. */
+  pinned?: boolean;
+  /** Test seam for the pin's ownership checks. */
+  pin?: PinOptions;
 }
 
 /** How long a script's pipes stay open after it exited or was killed. */
@@ -58,19 +64,30 @@ export function createHomeScriptRunner(opts: HomeScriptRunnerOptions): HomeScrip
   const policy = createPolicy({ mode: "autopilot", deny: [...(opts.deny ?? [])] });
   return async (script) => {
     const started = Date.now();
-    const command = scriptCommand(script.scriptPath);
-    const verdict = await policy({ toolName: "Bash", input: { command }, readOnly: true, isEdit: false, principal: SYSTEM, cwd: opts.cwd, ...(opts.roots ? { roots: opts.roots } : {}) });
-    if (verdict.behavior !== "allow") {
-      return { ok: false, error: "denied", detail: verdict.behavior === "deny" ? verdict.reason : "the HOP's rules would ask, and no one is asked", ms: 0, stderrBytes: 0, stderrTail: "" };
+    let command = scriptCommand(script.scriptPath);
+    // the rules judge the line as the author wrote it (`python3 '<path>'`), and, pinned, the line that runs too
+    const lines = [command];
+    if (opts.pinned) {
+      const pin = pinnedCommand(script.scriptPath, opts.exec.env().PATH, opts.pin);
+      if (!pin.ok) return { ok: false, error: "interpreter_not_trusted", detail: pin.detail, ms: 0, stderrBytes: 0, stderrTail: "" };
+      command = pin.command;
+      lines.push(command);
+    }
+    for (const line of lines) {
+      const verdict = await policy({ toolName: "Bash", input: { command: line }, readOnly: true, isEdit: false, principal: SYSTEM, cwd: opts.cwd, ...(opts.roots ? { roots: opts.roots } : {}) });
+      if (verdict.behavior !== "allow") {
+        return { ok: false, error: "denied", detail: verdict.behavior === "deny" ? verdict.reason : "the HOP's rules would ask, and no one is asked", ms: 0, stderrBytes: 0, stderrTail: "" };
+      }
     }
     if (script.signal?.aborted) return { ok: false, error: "cancelled", detail: "no one waits for it", ms: 0, stderrBytes: 0, stderrTail: "" };
-    return spawnScript(command, opts.exec, opts.cwd, timeoutMs, maxBytes, started, script.signal);
+    return spawnScript(command, opts.exec, opts.cwd, timeoutMs, maxBytes, started, script.signal, opts.pinned === true);
   };
 }
 
-function spawnScript(command: string, exec: ExecPolicy, cwd: string, timeoutMs: number, maxBytes: number, started: number, signal: AbortSignal | undefined): Promise<ScriptOutcome> {
+function spawnScript(command: string, exec: ExecPolicy, cwd: string, timeoutMs: number, maxBytes: number, started: number, signal: AbortSignal | undefined, pinned: boolean): Promise<ScriptOutcome> {
   return new Promise((resolve) => {
-    const lease = leaseFor(exec, command);
+    const leased = leaseFor(exec, command);
+    const lease = pinned ? { ...leased, env: scrubForIsolation(leased.env) } : leased;
     const argv = exec.wrap(["/bin/bash", "-c", command]);
     let settled = false;
     let killedFor: "timeout" | "output_too_large" | "cancelled" | undefined;
