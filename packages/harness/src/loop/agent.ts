@@ -2056,6 +2056,12 @@ export class AgentSession {
     };
   }
 
+  /** The preflight carry kept for a call (`tool_preflight`), for one approved from its park. */
+  private async carriedPreflight(toolUseId: string): Promise<Record<string, unknown> | undefined> {
+    const kept = ((await this.store.readEvents?.(this.cfg.sessionId, "tool_preflight")) ?? []).filter((e) => e.toolUseId === toolUseId).at(-1);
+    return kept && typeof kept.carry === "object" && kept.carry !== null ? (kept.carry as Record<string, unknown>) : undefined;
+  }
+
   /** The charges of `entries`' tool calls already on record (`tool_spend`), for a resumed turn's usage. */
   private async recordedSpend(entries: ConversationEntry[]): Promise<Usage> {
     const ids = new Set<string>();
@@ -2313,6 +2319,10 @@ export class AgentSession {
     // once, before the permission check; never for a call the person already approved. A preflight that fails falls
     // back to the tool's synchronous answer, which asks whenever the cost is not known.
     const pre = !approved && tool?.preflight ? await tool.preflight(input, cfg.signal).catch(() => null) : null;
+    // the preflight's carry (GenerateImage: the model it decided on) is kept with the call, so a call approved later, from
+    // its park, renders what was decided rather than looking it up again (review 6 L1)
+    if (pre?.carry && this.store.appendEvent) await this.store.appendEvent(cfg.sessionId, "tool_preflight", { ...this.stampFields(), toolUseId: tu.id, carry: pre.carry, ts: now() });
+    const carried = pre?.carry ?? (approved ? await this.carriedPreflight(tu.id) : undefined);
     const alwaysAsk = pre ? pre.alwaysAsk : (tool?.alwaysAsk?.(input) ?? null);
     const askDetail = pre ? (pre.askDetail ?? null) : (tool?.askDetail?.(input) ?? null);
     const permReq: PermissionRequest = {
@@ -2369,7 +2379,7 @@ export class AgentSession {
           emit: (e) => this.emitSide(e),
           ...this.callRecords(tu),
           ...(shownDetail ? { askDetail: shownDetail } : {}),
-          ...(pre?.carry ? { preflight: pre.carry } : {}),
+          ...(carried ? { preflight: carried } : {}),
         }),
         cfg.signal,
       );

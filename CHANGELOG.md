@@ -22,9 +22,12 @@
   - The threshold is compared against `cu_max`; `cu` is shown on the card and, with no card, beside the charge on
     the step line ("0.01 CU (estimated 0.002157 CU)").
   - Null, or malformed, asks, with the gateway's reason in the ask.
-  - A call decided on it renders the model it holds for (`resolved_model`), so a router tag cannot pick another
-    model in between.
-  - A gateway that does not send the field keeps the earlier behaviour: the resolved model's local price, or none.
+  - A gateway that does not send the field: the resolved model's local price decides, or there is none and it asks.
+- Any call decided on the resolve, with or without an estimate, renders the model it resolved (`resolved_model`), so
+  a router tag cannot pick another (an unpriced one) between the decision and the render.
+- The decision is kept with the call (a `tool_preflight` event), so a call parked on its card and approved later
+  renders the model the card named.
+- An edit has no local price (its reference images may bill too): with no gateway estimate it asks.
 
 ### engine-media: a generated image states the size really made (2026-11-29)
 

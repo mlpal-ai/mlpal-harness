@@ -107,8 +107,9 @@ describe("the image ask by cost", () => {
     const { gw, state } = gateway(() => ({ outcome: "ok", status: 200, ms: 1, resolution: { resolved_model: "gpt-image-2", size: { requested: "1024x1024", applied: "1024x1024", adjusted: false }, images: 1, width: 1024, height: 1024 } }));
     const t = createGenerateImageTool({ images: gw, models: () => [model("gpt-image-2"), model("gpt-image-2.6-sunburst")], prices: () => prices, now: () => new Date(`${DAY}T10:00:00Z`), sleep: async () => {} });
     const r = await run(t, { prompt: "a fox" });
-    expect([r.asks.length, state.resolves]).toEqual([0, 1]);
-    expect(r.result).not.toContain("card");
+    // decided on gpt-image-2's price, so it renders gpt-image-2: the router cannot pick the unpriced one (review 6 X1)
+    expect([r.asks.length, state.resolves, state.models]).toEqual([0, 1, ["gpt-image-2"]]);
+    expect(r.result.split("\n")[0]).toBe(`wrote media/2026-11-29/a-fox-1.png (1536×1024, ${PNG.length} B); 0.01 CU (estimated 0.01 CU)`);
   });
 
   test("an asked call whose preflight resolved: the card carries it, from the same single request", async () => {
@@ -122,6 +123,32 @@ describe("the image ask by cost", () => {
     const { gw, state } = gateway(() => ({ outcome: "not_found", status: 404, ms: 1 }));
     expect(await tool(gw).preflight!({ job: "job-1" })).toEqual({ alwaysAsk: null, askDetail: null });
     expect(state.resolves).toBe(0);
+  });
+
+  test("an edit has no local price: asked, whether the gateway resolves without a price or not at all (review 6 L2)", async () => {
+    const prices = new Map([["gpt-image-2", { rateUnit: "per_image", inputCuRate: 0.01, outputCuRate: 0.01 }]]);
+    const resolved: ImageResolveOutcome = { outcome: "ok", status: 200, ms: 1, resolution: { resolved_model: "gpt-image-2", size: { requested: "1024x1024", applied: "1024x1024", adjusted: false }, images: 1, width: 1024, height: 1024 } };
+    for (const answer of [resolved, { outcome: "not_found", status: 404, ms: 1 } as ImageResolveOutcome]) {
+      const t = createGenerateImageTool({ images: gateway(() => answer).gw, models: () => [model("gpt-image-2")], prices: () => prices, now: () => new Date(`${DAY}T10:00:00Z`), sleep: async () => {} });
+      const edit = await t.preflight!({ prompt: "a fox", model: "gpt-image-2", references: ["uploads/ref.png"] });
+      expect([answer.outcome, edit.alwaysAsk, (edit.askDetail as ImageAskDetail).reasons]).toEqual([answer.outcome, "GenerateImage: the cost of gpt-image-2 is known only after the render", ["no_estimate"]]);
+      const fresh = await t.preflight!({ prompt: "a fox", model: "gpt-image-2" });
+      expect([fresh.alwaysAsk, (fresh.askDetail as ImageAskDetail).estimateCu]).toEqual([null, 0.01]);
+    }
+  });
+
+  test("a call parked on its card and approved later renders the model the card named (review 6 L1)", async () => {
+    const { gw, state } = gateway(() => ({ outcome: "ok", status: 200, ms: 1, resolution: { resolved_model: "gpt-image-2.6-sunburst", size: { requested: "1024x1024", applied: "1024x1024", adjusted: false }, images: 1, width: 1024, height: 1024 } }));
+    const tools = new ToolRegistry();
+    tools.register(tool(gw, { estimate: () => null }) as never);
+    const store = new LocalStore(join(root, ".store"));
+    const make = (scripts: ModelResult[]) =>
+      new AgentSession({ agentId: "a", sessionId: "s1", workspace: "w", cwd: root, model: "test", systemPrompt: "t", tools, store, model_client: new ScriptedModel(scripts), canUseTool: createPolicy({ mode: "cruise" }), parkHeadless: "every_ask" });
+    for await (const _e of make([use({ prompt: "a fox" })]).run({ text: "go" })) void _e;
+    await store.flush?.();
+    const parkId = heldCall(effectiveEntries(await store.conversation.read("s1")))!.parkId;
+    for await (const _e of make([done]).approve({ decision: "allow", parkId })) void _e;
+    expect([state.resolves, state.submits, state.models]).toEqual([1, 1, ["gpt-image-2.6-sunburst"]]);
   });
 
   test("an already-approved call skips the preflight", async () => {
@@ -169,10 +196,10 @@ describe("the gateway's estimate decides the ask (cu shown, cu_max against the t
     expect(state.models).toEqual(["gpt-image-2.6-sunburst"]);
   });
 
-  test("an estimate of null, with the gateway's reason: asked, saying why; nothing is pinned", async () => {
+  test("an estimate of null, with the gateway's reason: asked, saying why; the approved render is pinned to the model the card named", async () => {
     const { gw, state } = gateway(() => sunburst(null, { estimate_unavailable: "an edit has no measured cost" }));
     const r = await run(tool(gw, { estimate: () => null }), { prompt: "a fox" });
-    expect([r.asks.length, r.asks[0]?.alwaysAsk, state.models]).toEqual([1, "GenerateImage: the cost of gpt-image-2.6-sunburst is known only after the render (an edit has no measured cost)", ["mlpal"]]);
+    expect([r.asks.length, r.asks[0]?.alwaysAsk, state.models]).toEqual([1, "GenerateImage: the cost of gpt-image-2.6-sunburst is known only after the render (an edit has no measured cost)", ["gpt-image-2.6-sunburst"]]);
   });
 
   test("a malformed estimate is no estimate: negative, cu_max under cu, not a number, an unknown basis, a bad token count", async () => {
@@ -182,12 +209,12 @@ describe("the gateway's estimate decides the ask (cu shown, cu_max against the t
     expect(validEstimate(est({ basis: "per_image_price", output_tokens_per_image: null }))).not.toBeNull();
     const { gw, state } = gateway(() => sunburst(est({ cu_max: 0.0001 })));
     const r = await run(tool(gw, { estimate: () => null }), { prompt: "a fox" });
-    expect([r.asks.length, r.asks[0]?.alwaysAsk, state.models]).toEqual([1, expect.stringContaining("known only after the render"), ["mlpal"]]);
+    expect([r.asks.length, r.asks[0]?.alwaysAsk, state.models]).toEqual([1, expect.stringContaining("known only after the render"), ["gpt-image-2.6-sunburst"]]);
   });
 
-  test("a gateway without the field keeps today's behaviour: nothing is pinned", async () => {
+  test("a gateway without the field: decided on the resolved model's local price (none here, so asked), and pinned to that model (review 6 X1)", async () => {
     const { gw, state } = gateway(() => sunburst(undefined));
     const r = await run(tool(gw, { estimate: () => null }), { prompt: "a fox" });
-    expect([r.asks.length, state.models]).toEqual([1, ["mlpal"]]);
+    expect([r.asks.length, state.models]).toEqual([1, ["gpt-image-2.6-sunburst"]]);
   });
 });

@@ -152,6 +152,8 @@ export function estimateFromPrices(prices: ReadonlyMap<string, ImagePrice>, mode
     return p && p.rateUnit === "per_image" ? p.inputCuRate : null;
   };
   return (q) => {
+    // an edit's reference images may bill too, and no local price covers them: no estimate (review 6 L2)
+    if (q.references > 0) return null;
     if (q.model !== "mlpal") {
       const rate = perImage(q.model);
       return rate === null ? null : q.n * rate;
@@ -236,7 +238,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
   /** The card's detail with what the gateway says it will make (`asked`: a request was made, whatever its outcome). Any
    *  non-answer (an older gateway's 404, a timeout, a 5xx, a refusal the generation would meet too and report) leaves
    *  the detail as it was. */
-  async function refineDetail(i: Partial<Input>, detail: ToolAskDetail, signal?: AbortSignal): Promise<{ detail: ToolAskDetail; asked: boolean; decide?: number | null; estimate?: { model: string; cu: number }; unavailable?: string }> {
+  async function refineDetail(i: Partial<Input>, detail: ToolAskDetail, signal?: AbortSignal): Promise<{ detail: ToolAskDetail; asked: boolean; decide?: number | null; unavailable?: string }> {
     if (detail.kind !== "generate_image" || i.job || !deps.images.resolve) return { detail, asked: false };
     const o = await deps.images.resolve(
       { model: detail.model, n: detail.count, size: detail.size, quality: detail.quality, reference_images: detail.references.length },
@@ -262,8 +264,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
     return {
       asked: true,
       decide,
-      ...(ge ? { estimate: { model: r.resolved_model, cu: ge.cu } } : {}),
-      ...(ge === null && r.estimate_unavailable ? { unavailable: r.estimate_unavailable } : {}),
+        ...(ge === null && r.estimate_unavailable ? { unavailable: r.estimate_unavailable } : {}),
       detail: {
         ...rest,
         reasons,
@@ -555,7 +556,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
       if (i.job) return { alwaysAsk: null, askDetail: null };
       const local = imageAskDetail(i, deps)!;
       if (local.estimateCu !== undefined) return { alwaysAsk: imageAskReason(i, deps), askDetail: local };
-      const { detail, asked, decide, estimate, unavailable } = await refineDetail(i, local, signal);
+      const { detail, asked, decide, unavailable } = await refineDetail(i, local, signal);
       const d = detail as ImageAskDetail;
       const limit = deps.askOverCu ?? IMAGE_ASK_OVER_CU;
       const model = d.resolved?.model ?? d.model;
@@ -564,14 +565,15 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
         : d.reasons.includes("over_threshold")
           ? `GenerateImage: up to ${decide} CU (over ${limit}), estimated ${d.estimateCu} CU`
           : null;
-      // decided on the gateway's number, which holds for its resolved model only: the render is pinned to that model
-      return { alwaysAsk: why, askDetail: d, refined: asked, ...(estimate ? { carry: { model: estimate.model, estimateCu: estimate.cu } } : {}) };
+      // decided on what the gateway resolved: the render is pinned to that model, whatever the estimate, so a router tag
+      // cannot pick another (an unpriced one) between the decision and the render (review 6 X1)
+      return { alwaysAsk: why, askDetail: d, refined: asked, ...(d.resolved ? { carry: { model: d.resolved.model, ...(d.estimateCu !== undefined ? { estimateCu: d.estimateCu } : {}) } } : {}) };
     },
     async call(input, ctx) {
       if (input.job) return saveAgain(input.job, input, ctx);
       const prompt = input.prompt!;
-      // a call decided on the gateway's estimate renders the model that estimate holds for (a router tag cannot pick
-      // another between the decision and the render); the gateway named it, so it is not checked against the listing
+      // a call decided on the gateway's resolve renders the model it resolved (a router tag cannot pick another between
+      // the decision and the render); the gateway named it, so it is not checked against the listing
       const pinned = typeof ctx.preflight?.model === "string" ? ctx.preflight.model : undefined;
       const model = pinned ?? input.model ?? "mlpal";
       if (!pinned && model !== "mlpal" && !deps.models().some((m) => m.tag === model && m.capabilities.operation === "image_generation")) {
