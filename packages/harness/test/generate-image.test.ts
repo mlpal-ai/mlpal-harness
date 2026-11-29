@@ -251,7 +251,8 @@ describe("the approval card resolves the request first (POST /v1/images/resolve)
     const drafted = routed.askDetail!({ prompt: "x" }) as ImageAskDetail;
     expect([drafted.estimateCu, drafted.reasons]).toEqual([undefined, ["no_estimate"]]);
     const priced = (await routed.resolveAskDetail!({ prompt: "x" }, drafted)) as ImageAskDetail;
-    expect([priced.estimateCu, priced.reasons]).toEqual([0.04, []]);
+    // the resolved price (0.04) is over the default 0.02 limit, so over_threshold replaces no_estimate (review 4)
+    expect([priced.estimateCu, priced.reasons]).toEqual([0.04, ["over_threshold"]]);
     // a priced model the resolve routes to an unpriced one: the estimate goes, and no_estimate joins the reasons
     const named = createGenerateImageTool({ images: new FakeGateway({ resolve: () => resolution({ resolved_model: "gpt-image-2.6-sunburst" }) }), models: () => [IMAGE_MODEL, tokenPriced], prices: () => prices, now, askOverCu: 0.01 });
     const before = named.askDetail!({ prompt: "x", model: "gpt-image-2" }) as ImageAskDetail;
