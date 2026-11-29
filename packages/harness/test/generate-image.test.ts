@@ -139,7 +139,7 @@ describe("GenerateImage writes the result under media/<date>/ and shows it", () 
   });
 });
 
-describe("GenerateImage states the size really made (gateway 2a4e060: size{requested, applied, adjusted}, width, height)", () => {
+describe("GenerateImage states the size really made (the gateway's size fields: size{requested, applied, adjusted}, width, height)", () => {
   /** A PNG whose header says w×h: the signature and an IHDR chunk, enough for the probe's header read. */
   const pngOf = (w: number, h: number) => {
     const ihdr = Buffer.alloc(25);
