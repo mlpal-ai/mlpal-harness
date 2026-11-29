@@ -322,8 +322,8 @@ describe("the approval card resolves the request first (POST /v1/images/resolve)
     // asked a dear one with hd; the gateway will use the cheap one: over_threshold goes, hd stays
     const down = make("gpt-image-2");
     const dear = down.askDetail!({ prompt: "x", model: "gemini-3-pro-image", quality: "hd" }) as ImageAskDetail;
-    expect(dear.reasons).toEqual(["hd", "over_threshold"]);
-    expect(((await down.resolveAskDetail!({ prompt: "x", model: "gemini-3-pro-image", quality: "hd" }, dear)) as ImageAskDetail).reasons).toEqual(["hd"]);
+    expect(dear.reasons).toEqual(["over_threshold"]);
+    expect(((await down.resolveAskDetail!({ prompt: "x", model: "gemini-3-pro-image", quality: "hd" }, dear)) as ImageAskDetail).reasons).toEqual([]);
   });
 
   test("a logger or metrics sink that throws loses only its line: the resolution is still on the card", async () => {
@@ -457,11 +457,13 @@ describe("GenerateImage's typed errors", () => {
 });
 
 describe("GenerateImage asks the person when it costs more", () => {
-  test("more than one image, hd, or an estimate over the threshold; one cheap image is the mode's", () => {
-    const estimate = ({ n, quality }: { n: number; quality: string }) => n * (quality === "hd" ? 0.08 : 0.01);
+  test("only cost asks: an estimate over the threshold or none; several images or hd under it are the mode's", () => {
+    const estimate = ({ n, quality }: { n: number; quality: string }) => n * (quality === "hd" ? 0.015 : 0.01);
     expect(imageAskReason({ prompt: "x" }, { estimate })).toBeNull();
-    expect(imageAskReason({ prompt: "x", n: 4 }, { estimate })).toMatch(/4 images/);
-    expect(imageAskReason({ prompt: "x", quality: "hd" }, { estimate })).toMatch(/hd quality/);
+    expect(imageAskReason({ prompt: "x", n: 2 }, { estimate })).toBeNull();
+    expect(imageAskReason({ prompt: "x", quality: "hd" }, { estimate })).toBeNull();
+    expect(imageAskReason({ prompt: "x", n: 4 }, { estimate })).toMatch(/over 0.02/);
+    expect(imageAskReason({ prompt: "x" }, { estimate: () => null })).toMatch(/known only after the render/);
     expect(imageAskReason({ prompt: "x" }, { estimate: () => 0.06 })).toMatch(/over 0.02/);
     expect(imageAskReason({ prompt: "x" }, { estimate: () => 0.06, askOverCu: 0.1 })).toBeNull();
   });

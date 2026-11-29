@@ -189,6 +189,10 @@ export interface Tool<I = unknown> {
   /** Per-CALL: what the call will do, stated for the person's approval card (GenerateImage: count, size, model,
    *  destination, estimate, and why it asks), or null. Carried on the ask; it never decides anything. */
   askDetail?(input: unknown): ToolAskDetail | null;
+  /** Per-CALL, before the permission check, when deciding whether to ask needs a lookup (GenerateImage: what the
+   *  gateway will charge): the always-ask reason and the card's detail, in place of `alwaysAsk` and `askDetail`.
+   *  `refined`: the detail already holds the lookup, so the card reuses it. Never run for a call already approved. */
+  preflight?(input: unknown, signal?: AbortSignal): Promise<{ alwaysAsk: string | null; askDetail: ToolAskDetail | null; refined?: boolean }>;
   /** The detail refined just before a person sees it (GenerateImage asks the gateway what the request will make). Called
    *  only when the host shows a person the card (AskContext.resolveAskDetail), never for a judge; it never decides
    *  anything, a failure shows the detail as it was, and `signal` (the turn's stop) cuts it short. */
@@ -260,6 +264,7 @@ export function defineTool<I>(def: {
   recover?: (input: I, ctx: ToolContext) => Promise<ToolResult>;
   askDetail?: (input: unknown) => ToolAskDetail | null;
   resolveAskDetail?: (input: unknown, detail: ToolAskDetail, signal?: AbortSignal) => Promise<ToolAskDetail>;
+  preflight?: (input: unknown, signal?: AbortSignal) => Promise<{ alwaysAsk: string | null; askDetail: ToolAskDetail | null; refined?: boolean }>;
 }): Tool<I> {
   const js = zodToJsonSchema(def.schema, { $refStrategy: "none" }) as Record<string, unknown>;
   // A schema that is no plain object (a union) says nothing about its keys here, and zod is its contract at the call.
@@ -281,6 +286,7 @@ export function defineTool<I>(def: {
     ...(def.recover ? { recover: def.recover } : {}),
     ...(def.askDetail ? { askDetail: def.askDetail } : {}),
     ...(def.resolveAskDetail ? { resolveAskDetail: def.resolveAskDetail } : {}),
+    ...(def.preflight ? { preflight: def.preflight } : {}),
     ...(declared ? { declaredArgs: declared } : {}),
     schema: def.schema,
     jsonSchema: js,

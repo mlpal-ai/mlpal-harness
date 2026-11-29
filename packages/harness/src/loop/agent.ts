@@ -2309,8 +2309,12 @@ export class AgentSession {
     // satisfy the call — the permission check below needs the real readOnly/edits flags.
     const tool = await this.tools.resolve(tu.name);
     const undeclared = undeclaredArgs(tool, input);
-    const alwaysAsk = tool?.alwaysAsk?.(input) ?? null;
-    const askDetail = tool?.askDetail?.(input) ?? null;
+    // a tool whose ask depends on something it must look up (GenerateImage: what the gateway will charge) decides it
+    // once, before the permission check; never for a call the person already approved. A preflight that fails falls
+    // back to the tool's synchronous answer, which asks whenever the cost is not known.
+    const pre = !approved && tool?.preflight ? await tool.preflight(input, cfg.signal).catch(() => null) : null;
+    const alwaysAsk = pre ? pre.alwaysAsk : (tool?.alwaysAsk?.(input) ?? null);
+    const askDetail = pre ? (pre.askDetail ?? null) : (tool?.askDetail?.(input) ?? null);
     const permReq: PermissionRequest = {
       toolName: tu.name,
       input,
@@ -2329,8 +2333,10 @@ export class AgentSession {
     // policy's to decide, so a harmless read never starts asking because a check could not decide.
     const callReadOnly =
       tool !== undefined && ((tool.isCallReadOnly?.(input) ?? tool.readOnly) || (tu.name === "Bash" && typeof input.command === "string" && isReadOnlyShell(input.command)));
-    // the card's detail refined (GenerateImage asks the gateway what it will make) only when the host shows it to a person
-    const refine = tool?.resolveAskDetail ? (d: ToolAskDetail) => tool.resolveAskDetail!(input, d, cfg.signal) : undefined;
+    // the card's detail refined (GenerateImage asks the gateway what it will make) only when the host shows it to a person;
+    // a preflight that already asked the gateway is reused, so the card makes no second request
+    const preflighted = pre?.refined && askDetail ? askDetail : undefined;
+    const refine = preflighted ? async () => preflighted : tool?.resolveAskDetail ? (d: ToolAskDetail) => tool.resolveAskDetail!(input, d, cfg.signal) : undefined;
     const { decision, via, shown: shownDetail } = approved ? await this.resolveDecided(permReq, approved.decision) : await this.resolve(permReq, at, callReadOnly ? undefined : undecided, refine);
     const toolStartMs = Date.now();
 

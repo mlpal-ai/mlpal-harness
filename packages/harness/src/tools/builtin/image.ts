@@ -11,6 +11,7 @@ import {
   type DisplayEnvelope,
   type MediaProbeResult,
   type ImageAskDetail,
+  type ToolAskDetail,
 } from "@mlpal/harness-protocol";
 import { probeMedia, readMedia } from "../../display/media";
 import { ImageGatewayError, type ImageGateway, type ImageJob, type ImagePrice, type ImageReference, type ImageResolveOutcome, type ImageResult } from "../../gateway/images";
@@ -170,13 +171,13 @@ function estimateOf(input: Partial<Input>, deps: Partial<Pick<GenerateImageDeps,
 
 type AskReason = ImageAskDetail["reasons"][number];
 
-/** Why a call is always asked, as flags, with its estimate: what imageAskReason words and the ask detail carries. */
+/** Why a call is always asked, as flags, with its estimate: what imageAskReason words and the ask detail carries. Only
+ *  money asks: an estimate over the HOP's threshold, or no estimate. Several images or hd are no reason on their own,
+ *  since their cost is in the estimate (the protocol keeps their values for older engines). */
 function askReasons(input: Partial<Input>, deps: Partial<Pick<GenerateImageDeps, "estimate" | "askOverCu" | "prices" | "models">>): { q: ImageEstimateQuery; est: number | null; limit: number; reasons: AskReason[] } {
   const { q, est } = estimateOf(input, deps);
   const limit = deps.askOverCu ?? IMAGE_ASK_OVER_CU;
   const reasons: AskReason[] = [];
-  if (q.n > 1) reasons.push("several_images");
-  if (q.quality === "hd") reasons.push("hd");
   if (est === null) reasons.push("no_estimate");
   else if (est > limit) reasons.push("over_threshold");
   return { q, est, limit, reasons };
@@ -185,6 +186,11 @@ function askReasons(input: Partial<Input>, deps: Partial<Pick<GenerateImageDeps,
 /** Why this call must be asked, whatever the mode, or null. Fails closed: no estimate is an ask. */
 export function imageAskReason(input: Partial<Input>, deps: Partial<Pick<GenerateImageDeps, "estimate" | "askOverCu" | "prices" | "models">>): string | null {
   const { q, est, limit, reasons } = askReasons(input, deps);
+  return reasonWords(reasons, q, est, limit);
+}
+
+/** An always-ask reason in words, from the reasons and the estimate they were drawn from; null when there are none. */
+function reasonWords(reasons: readonly AskReason[], q: Pick<ImageEstimateQuery, "n" | "model">, est: number | null, limit: number): string | null {
   const words: Record<AskReason, string> = {
     several_images: `${q.n} images`,
     hd: "hd quality",
@@ -226,6 +232,46 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
   const pollMs = deps.pollMs ?? 2_000;
   const timeoutMs = deps.timeoutMs ?? 600_000;
   const resubmitWithinMs = deps.resubmitWithinMs ?? RESUBMIT_WITHIN_MS;
+
+  /** The card's detail with what the gateway says it will make (`asked`: a request was made, whatever its outcome). Any
+   *  non-answer (an older gateway's 404, a timeout, a 5xx, a refusal the generation would meet too and report) leaves
+   *  the detail as it was. */
+  async function refineDetail(i: Partial<Input>, detail: ToolAskDetail, signal?: AbortSignal): Promise<{ detail: ToolAskDetail; asked: boolean }> {
+    if (detail.kind !== "generate_image" || i.job || !deps.images.resolve) return { detail, asked: false };
+    const o = await deps.images.resolve(
+      { model: detail.model, n: detail.count, size: detail.size, quality: detail.quality, reference_images: detail.references.length },
+      { timeoutMs: deps.resolveTimeoutMs ?? RESOLVE_TIMEOUT_MS, ...(signal ? { signal } : {}) },
+    );
+    reportResolve(o, detail.routed);
+    if (o.outcome !== "ok") return { detail, asked: true };
+    const r = o.resolution;
+    // the price follows what will be made: the resolved model, the applied size and the images that come back; a
+    // resolved model the engine cannot price drops the estimate rather than show the asked one beside it
+    const price = (deps.estimate ?? estimateFromPrices(deps.prices?.() ?? new Map(), deps.models?.() ?? []))({ model: r.resolved_model, n: r.images, quality: detail.quality, size: r.size.applied ?? detail.size, references: detail.references.length });
+    const { estimateCu: _asked, ...rest } = detail;
+    // the reasons describe the card a person sees: the price ones are recomputed from the price it shows
+    const limit = deps.askOverCu ?? IMAGE_ASK_OVER_CU;
+    const reasons = [
+      ...detail.reasons.filter((x) => x !== "no_estimate" && x !== "over_threshold"),
+      ...(price === null ? (["no_estimate"] as const) : price > limit ? (["over_threshold"] as const) : []),
+    ];
+    return {
+      asked: true,
+      detail: {
+        ...rest,
+        reasons,
+        ...(price !== null ? { estimateCu: price } : {}),
+        resolved: {
+          model: r.resolved_model,
+          // no applied size (the model has no such setting): what it does know stands, the size stays as asked
+          appliedSize: r.size.applied ?? detail.size,
+          sizeAdjusted: r.size.applied !== null && r.size.adjusted,
+          ...(typeof r.width === "number" && typeof r.height === "number" ? { width: r.width, height: r.height } : {}),
+          images: r.images,
+        },
+      },
+    };
+  }
 
   /** One event per resolve request, so a fallback is told apart from health: fixed fields only, never a prompt, a size
    *  or model string, a path, the key or a response body. */
@@ -493,40 +539,19 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
     askDetail: (input) => imageAskDetail((input ?? {}) as Partial<Input>, deps),
     // just before a person sees the card: what the gateway says it will make. Any non-answer (an older gateway's 404, a
     // timeout, a 5xx, a refusal the generation would meet too and report) leaves the card as it was
-    resolveAskDetail: async (input, detail, signal) => {
+    resolveAskDetail: async (input, detail, signal) => (await refineDetail((input ?? {}) as Partial<Input>, detail, signal)).detail,
+    // the ask decided by cost, before the permission check: a call the engine prices locally decides at once; one it
+    // cannot price asks the gateway first (the card then reuses that answer). A re-save costs nothing and looks nothing
+    // up. A resolve without a usable price is "no estimate", and asks.
+    preflight: async (input, signal) => {
       const i = (input ?? {}) as Partial<Input>;
-      if (detail.kind !== "generate_image" || i.job || !deps.images.resolve) return detail;
-      const o = await deps.images.resolve(
-        { model: detail.model, n: detail.count, size: detail.size, quality: detail.quality, reference_images: detail.references.length },
-        { timeoutMs: deps.resolveTimeoutMs ?? RESOLVE_TIMEOUT_MS, ...(signal ? { signal } : {}) },
-      );
-      reportResolve(o, detail.routed);
-      if (o.outcome !== "ok") return detail;
-      const r = o.resolution;
-      // the price follows what will be made: the resolved model, the applied size and the images that come back; a
-      // resolved model the engine cannot price drops the estimate rather than show the asked one beside it
-      const price = (deps.estimate ?? estimateFromPrices(deps.prices?.() ?? new Map(), deps.models?.() ?? []))({ model: r.resolved_model, n: r.images, quality: detail.quality, size: r.size.applied ?? detail.size, references: detail.references.length });
-      const { estimateCu: _asked, ...rest } = detail;
-      // the reasons describe the card a person sees: the price ones are recomputed from the price it shows, in the order
-      // askReasons gives them (a resolved price over the threshold adds "over_threshold", one under removes it)
-      const limit = deps.askOverCu ?? IMAGE_ASK_OVER_CU;
-      const reasons = [
-        ...detail.reasons.filter((x) => x !== "no_estimate" && x !== "over_threshold"),
-        ...(price === null ? (["no_estimate"] as const) : price > limit ? (["over_threshold"] as const) : []),
-      ];
-      return {
-        ...rest,
-        reasons,
-        ...(price !== null ? { estimateCu: price } : {}),
-        resolved: {
-          model: r.resolved_model,
-          // no applied size (the model has no such setting): what it does know stands, the size stays as asked
-          appliedSize: r.size.applied ?? detail.size,
-          sizeAdjusted: r.size.applied !== null && r.size.adjusted,
-          ...(typeof r.width === "number" && typeof r.height === "number" ? { width: r.width, height: r.height } : {}),
-          images: r.images,
-        },
-      };
+      if (i.job) return { alwaysAsk: null, askDetail: null };
+      const local = imageAskDetail(i, deps)!;
+      if (local.estimateCu !== undefined) return { alwaysAsk: imageAskReason(i, deps), askDetail: local };
+      const { detail, asked } = await refineDetail(i, local, signal);
+      const d = detail as ImageAskDetail;
+      const why = reasonWords(d.reasons, { n: d.count, model: d.resolved?.model ?? d.model }, d.estimateCu ?? null, deps.askOverCu ?? IMAGE_ASK_OVER_CU);
+      return { alwaysAsk: why, askDetail: d, refined: asked };
     },
     async call(input, ctx) {
       if (input.job) return saveAgain(input.job, input, ctx);

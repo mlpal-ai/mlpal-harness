@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### engine-media: an image asks only for money (2026-11-29)
+
+- GenerateImage asks a person only when its estimated cost is over the HOP's threshold (`budgets.imageAskOverCu`)
+  or the cost cannot be known before the render. Several images, or hd, are no reason on their own: their cost is
+  in the estimate. The protocol keeps those reason values.
+- `Tool.preflight(input, signal)` decides the ask before the permission check, once per call:
+  - A call the engine prices locally decides at once.
+  - One it cannot price asks the gateway's resolve first. A 404, a timeout or a resolve without a usable price is
+    "no estimate", and asks.
+  - The card then reuses that answer, with no second request.
+  - It is skipped for a call the person already approved, and a re-save by job looks nothing up. A failed
+    preflight falls back to the synchronous answer, which asks whenever the cost is unknown.
+- An image that runs with no card states its size and charge on the step line, as before.
+- The gateway's own `estimate` field is not read yet.
+
 ### engine-media: a generated image states the size really made (2026-11-29)
 
 - `ImageResult` reads the gateway's optional `size` and `quality` (`AppliedImageParam {requested, applied,

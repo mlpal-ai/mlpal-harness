@@ -46,7 +46,7 @@ describe("GenerateImage's ask detail is what the call then submits", () => {
     const tool = createGenerateImageTool(deps(gw));
     const input = { prompt: "two foxes", n: 2, quality: "hd", size: "landscape", model: "gpt-image-2", references: ["uploads/ref.png"] };
     const detail = tool.askDetail!(input) as ImageAskDetail;
-    expect(detail).toEqual({ kind: "generate_image", count: 2, size: "landscape", quality: "hd", model: "gpt-image-2", routed: false, destination: `media/${DAY}`, references: ["uploads/ref.png"], estimateCu: 0.08, reasons: ["several_images", "hd", "over_threshold"] });
+    expect(detail).toEqual({ kind: "generate_image", count: 2, size: "landscape", quality: "hd", model: "gpt-image-2", routed: false, destination: `media/${DAY}`, references: ["uploads/ref.png"], estimateCu: 0.08, reasons: ["over_threshold"] });
     const r = await tool.call(input as never, { cwd: root, roots: [root], toolUseId: "toolu_a" });
     expect(r.isError ?? false).toBe(false);
     const sent = submits[0]!;
@@ -143,7 +143,7 @@ describe("GenerateImage's ask detail is what the call then submits", () => {
     const events: EngineEvent[] = [];
     for await (const e of s.run({ text: "robots" })) events.push(e);
     const detail = seen[0]!.askDetail as ImageAskDetail;
-    expect([detail.count, detail.model, detail.reasons, detail.estimateCu]).toEqual([4, "gpt-image-2", ["several_images", "over_threshold"], 0.04]);
+    expect([detail.count, detail.model, detail.reasons, detail.estimateCu]).toEqual([4, "gpt-image-2", ["over_threshold"], 0.04]);
     expect([submits.length, submits[0]!.n, submits[0]!.model, submits[0]!.size, submits[0]!.quality]).toEqual([1, detail.count, detail.model, detail.size, detail.quality]);
   });
 });
