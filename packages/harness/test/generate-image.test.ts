@@ -242,6 +242,23 @@ describe("the approval card resolves the request first (POST /v1/images/resolve)
     expect([d2.resolved?.model, "estimateCu" in d2]).toEqual(["gpt-image-2.6-sunburst", false]);
   });
 
+  test("the reasons follow the refined card: a price drops no_estimate, the loss of one adds it", async () => {
+    const prices = new Map([["gpt-image-2", { rateUnit: "per_image", inputCuRate: 0.04, outputCuRate: 0.04 }]]);
+    const tokenPriced = { ...IMAGE_MODEL, tag: "gpt-image-2.6-sunburst" };
+    // "mlpal" with one unpriced router model: the drafted card has no estimate, so it is asked for no_estimate
+    const routed = createGenerateImageTool({ images: new FakeGateway({ resolve: () => resolution({ resolved_model: "gpt-image-2" }) }), models: () => [IMAGE_MODEL, tokenPriced], prices: () => prices, now });
+    const drafted = routed.askDetail!({ prompt: "x" }) as ImageAskDetail;
+    expect([drafted.estimateCu, drafted.reasons]).toEqual([undefined, ["no_estimate"]]);
+    const priced = (await routed.resolveAskDetail!({ prompt: "x" }, drafted)) as ImageAskDetail;
+    expect([priced.estimateCu, priced.reasons]).toEqual([0.04, []]);
+    // a priced model the resolve routes to an unpriced one: the estimate goes, and no_estimate joins the reasons
+    const named = createGenerateImageTool({ images: new FakeGateway({ resolve: () => resolution({ resolved_model: "gpt-image-2.6-sunburst" }) }), models: () => [IMAGE_MODEL, tokenPriced], prices: () => prices, now, askOverCu: 0.01 });
+    const before = named.askDetail!({ prompt: "x", model: "gpt-image-2" }) as ImageAskDetail;
+    expect([before.estimateCu, before.reasons]).toEqual([0.04, ["over_threshold"]]);
+    const after = (await named.resolveAskDetail!({ prompt: "x", model: "gpt-image-2" }, before)) as ImageAskDetail;
+    expect(["estimateCu" in after, after.reasons]).toEqual([false, ["over_threshold", "no_estimate"]]);
+  });
+
   test("the real client sends exactly model, n, size, quality and a count: no prompt, bytes or paths, edits included", async () => {
     const calls: Array<{ url: string; method?: string; body: Record<string, unknown> }> = [];
     const fake = (async (url: string, init?: RequestInit) => {

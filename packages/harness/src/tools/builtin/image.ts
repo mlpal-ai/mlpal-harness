@@ -477,8 +477,11 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
       // resolved model the engine cannot price drops the estimate rather than show the asked one beside it
       const price = (deps.estimate ?? estimateFromPrices(deps.prices?.() ?? new Map(), deps.models?.() ?? []))({ model: r.resolved_model, n: r.images, quality: detail.quality, size: r.size.applied ?? detail.size, references: detail.references.length });
       const { estimateCu: _asked, ...rest } = detail;
+      // the reasons describe the card a person sees: a price drops "no estimate", the loss of one adds it
+      const reasons = price !== null ? detail.reasons.filter((x) => x !== "no_estimate") : detail.reasons.includes("no_estimate") ? detail.reasons : [...detail.reasons, "no_estimate" as const];
       return {
         ...rest,
+        reasons,
         ...(price !== null ? { estimateCu: price } : {}),
         resolved: {
           model: r.resolved_model,
