@@ -36,6 +36,15 @@
   `IMAGE_NOT_SAVED`.
 - For yodex: before sending `permission_request` for a call it shows a person, await `ask.resolveAskDetail?.()` and
   send its result as `askDetail`. Until then the card is today's.
+- Each resolve request logs one `image resolve` event, at info, with fixed fields only:
+  - `outcome`: `ok`, `not_found`, `refused` (403 or 400), `error` (a 5xx, a malformed answer or a network error),
+    `timeout` or `stopped`;
+  - `status` when there was an HTTP answer, `ms`, `size_adjusted` and `routed`.
+  - Metrics: `image.resolve` and `image.resolve_ms`, both tagged with `outcome`.
+  - Never logged: the prompt, the size or model asked, a path, the key or a response body.
+  - A lookup served from the per-ask cache logs nothing more.
+  - For yodex: pass the engine logger and metrics it gives the session into `createGenerateImageTool({logger,
+    metrics})`, as for the Show tool. Without them the event goes nowhere.
 
 ### Protocol 0.28.0: media kinds, the arc mark, hop_home and tools_admin in one line (additive, 2026-11-28)
 

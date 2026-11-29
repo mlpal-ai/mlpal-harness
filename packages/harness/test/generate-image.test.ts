@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { checkDownload, presignedUrl } from "./image-gateway-fixture";
 import { displayEnvelopeSchema, type DisplayCaps, type ImageAskDetail, type Usage } from "@mlpal/harness-protocol";
-import { gatewayImages, ImageGatewayError, validResolution, type ImageGateway, type ImageJob, type ImageRequest, type ImageResolution, type ImageResolveRequest, type ImageResult } from "../src/gateway/images";
+import { gatewayImages, ImageGatewayError, validResolution, type ImageGateway, type ImageJob, type ImageRequest, type ImageResolution, type ImageResolveOutcome, type ImageResolveRequest, type ImageResult } from "../src/gateway/images";
 import { createPolicy } from "../src/permission/engine";
 import type { ModelInfo } from "../src/registry/models";
 import { createGenerateImageTool, imageAskReason, type GenerateImageDeps } from "../src/tools/builtin/image";
@@ -23,10 +23,11 @@ const now = () => new Date(`${DAY}T10:00:00Z`);
 class FakeGateway implements ImageGateway {
   submits: Array<{ req: ImageRequest; key: string }> = [];
   resolves: ImageResolveRequest[] = [];
-  /** An older gateway answers the route with a 404: null, as the real client reads it. */
-  async resolve(req: ImageResolveRequest) {
+  /** An older gateway answers the route with a 404 (`not_found`), as the real client reads it. */
+  async resolve(req: ImageResolveRequest): Promise<ImageResolveOutcome> {
     this.resolves.push(req);
-    return this.script.resolve ? this.script.resolve(req) : null;
+    const r = this.script.resolve ? this.script.resolve(req) : null;
+    return r ? { outcome: "ok", status: 200, ms: 1, resolution: r } : { outcome: "not_found", status: 404, ms: 1 };
   }
   polls = 0;
   downloads: string[] = [];
@@ -257,6 +258,53 @@ describe("the approval card resolves the request first (POST /v1/images/resolve)
     expect([before.estimateCu, before.reasons]).toEqual([0.04, ["over_threshold"]]);
     const after = (await named.resolveAskDetail!({ prompt: "x", model: "gpt-image-2" }, before)) as ImageAskDetail;
     expect(["estimateCu" in after, after.reasons]).toEqual([false, ["over_threshold", "no_estimate"]]);
+  });
+
+  test("one 'image resolve' event per request, for every outcome, with fixed fields and nothing from the request", async () => {
+    const ok = { resolved_model: "gpt-image-2", size: { requested: "512x512", applied: "816x816", adjusted: true }, images: 1, width: 816, height: 816 };
+    const answers: Array<[string, (signal?: AbortSignal | null) => Promise<Response>, { status?: number; size_adjusted: boolean }]> = [
+      ["ok", async () => Response.json(ok), { status: 200, size_adjusted: true }],
+      ["not_found", async () => new Response("no", { status: 404 }), { status: 404, size_adjusted: false }],
+      ["refused", async () => new Response("{}", { status: 403 }), { status: 403, size_adjusted: false }],
+      ["refused", async () => new Response("{}", { status: 400 }), { status: 400, size_adjusted: false }],
+      ["error", async () => new Response("{}", { status: 503 }), { status: 503, size_adjusted: false }],
+      ["error", async () => Response.json({ ...ok, images: 0 }), { status: 200, size_adjusted: false }],
+      ["error", async () => Promise.reject(new Error("connection reset")), { size_adjusted: false }],
+      ["timeout", (signal) => new Promise<Response>((_r, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted")))), { size_adjusted: false }],
+    ];
+    for (const [outcome, answer, expected] of answers) {
+      const events: Array<{ msg: string; fields?: Record<string, unknown> }> = [];
+      const counted: string[] = [];
+      const logger = { child: () => logger, log() {}, debug() {}, warn() {}, error() {}, info: (msg: string, fields?: Record<string, unknown>) => void events.push({ msg, ...(fields ? { fields } : {}) }) } as never;
+      const metrics = { increment: (name: string, _v?: number, tags?: Record<string, string>) => void counted.push(`${name}:${tags?.outcome}`), histogram() {} };
+      const fake = ((_u: string, init?: RequestInit) => answer(init?.signal)) as unknown as typeof fetch;
+      const t = createGenerateImageTool({ images: gatewayImages({ baseUrl: "https://gw.test", authorization: () => "key-SECRET", fetch: fake }), models: () => [IMAGE_MODEL], now, estimate: () => 0.01, resolveTimeoutMs: 50, logger, metrics });
+      const input = { prompt: "a secret prompt", size: "512x512", references: ["uploads/ref-a.png"] };
+      await t.resolveAskDetail!(input, t.askDetail!(input)!);
+      expect(events.length).toBe(1);
+      const e = events[0]!;
+      expect([e.msg, e.fields?.outcome, e.fields?.status, e.fields?.size_adjusted, e.fields?.routed, typeof e.fields?.ms]).toEqual(["image resolve", outcome, expected.status, expected.size_adjusted, true, "number"]);
+      expect(Object.keys(e.fields!).sort()).toEqual(["ms", "outcome", "routed", "size_adjusted", ...(expected.status !== undefined ? ["status"] : [])].sort());
+      expect(JSON.stringify(e)).not.toMatch(/secret|SECRET|512x512|816x816|mlpal|gpt-image|uploads|ref-a/i);
+      expect(counted).toEqual([`image.resolve:${outcome}`]);
+    }
+  });
+
+  test("a stopped turn logs 'stopped'; no request, no event (a re-save, or a gateway without the route)", async () => {
+    const events: unknown[] = [];
+    const logger = { child: () => logger, log() {}, debug() {}, warn() {}, error() {}, info: (_m: string, f?: unknown) => void events.push(f) } as never;
+    const hang = ((_u: string, init?: RequestInit) => new Promise<Response>((_r, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))))) as unknown as typeof fetch;
+    const t = createGenerateImageTool({ images: gatewayImages({ baseUrl: "https://gw.test", authorization: () => "k", fetch: hang }), models: () => [IMAGE_MODEL], now, estimate: () => 0.01, resolveTimeoutMs: 10_000, logger });
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 20);
+    await t.resolveAskDetail!({ prompt: "x" }, t.askDetail!({ prompt: "x" })!, stop.signal);
+    expect((events[0] as { outcome: string }).outcome).toBe("stopped");
+    events.length = 0;
+    await t.resolveAskDetail!({ job: "job-1" }, t.askDetail!({ prompt: "x" })!);
+    const { resolve: _r, ...noRoute } = new FakeGateway();
+    const bare = createGenerateImageTool({ images: noRoute as unknown as ImageGateway, models: () => [IMAGE_MODEL], now, estimate: () => 0.01, logger });
+    await bare.resolveAskDetail!({ prompt: "x" }, bare.askDetail!({ prompt: "x" })!);
+    expect(events).toEqual([]);
   });
 
   test("the real client sends exactly model, n, size, quality and a count: no prompt, bytes or paths, edits included", async () => {

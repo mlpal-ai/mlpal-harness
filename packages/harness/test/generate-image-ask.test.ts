@@ -69,10 +69,12 @@ describe("GenerateImage's ask detail is what the call then submits", () => {
 
   const resolvingRun = async (answer: (ask: AskContext) => Promise<ImageAskDetail | undefined>) => {
     const { gw, submits } = gateway();
+    const events: string[] = [];
+    const logger = { child: () => logger, log() {}, debug() {}, warn() {}, error() {}, info: (msg: string) => void events.push(msg) } as never;
     let resolves = 0;
-    const resolving: ImageGateway = { ...gw, resolve: async () => (resolves++, { resolved_model: "gpt-image-2", size: { requested: "512x512", applied: "816x816", adjusted: true }, images: 4, width: 816, height: 816 }) };
+    const resolving: ImageGateway = { ...gw, resolve: async () => (resolves++, { outcome: "ok" as const, status: 200, ms: 1, resolution: { resolved_model: "gpt-image-2", size: { requested: "512x512", applied: "816x816", adjusted: true }, images: 4, width: 816, height: 816 } }) };
     const tools = new ToolRegistry();
-    tools.register(createGenerateImageTool(deps(resolving)) as never);
+    tools.register(createGenerateImageTool(deps(resolving, { logger })) as never);
     const input = { prompt: "four robots", n: 4, model: "gpt-image-2", size: "512x512" };
     const scripts: ModelResult[] = [
       { model: "test", message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_r", name: "GenerateImage", input }] }, usage: { input_tokens: 1, output_tokens: 1 }, stopReason: "tool_use" },
@@ -88,9 +90,9 @@ describe("GenerateImage's ask detail is what the call then submits", () => {
     };
     const shown: Array<ImageAskDetail | undefined> = [];
     const s = new AgentSession({ agentId: "a", sessionId: "s2", workspace: "w", cwd: root, model: "test", systemPrompt: "t", tools, store: new LocalStore(join(root, ".store2")), model_client: model, canUseTool: createPolicy({ mode: "autopilot" }), onAsk: async (_req, ask) => (shown.push(await answer(ask!)), { behavior: "allow" }) });
-    const events: EngineEvent[] = [];
-    for await (const e of s.run({ text: "robots" })) events.push(e);
-    return { shown, resolves, submits, result: (events.find((e) => e.type === "tool_result") as { content: string }).content };
+    const out: EngineEvent[] = [];
+    for await (const e of s.run({ text: "robots" })) out.push(e);
+    return { shown, resolves, submits, events, result: (out.find((e) => e.type === "tool_result") as { content: string }).content };
   };
 
   test("through the engine, a person's card: the host pulls the resolve, the card carries what will be made, and the call is told", async () => {
@@ -109,6 +111,8 @@ describe("GenerateImage's ask detail is what the call then submits", () => {
       return a as ImageAskDetail;
     });
     expect([r.resolves, r.shown[0]!.resolved?.model]).toEqual([1, "gpt-image-2"]);
+    // the per-ask cache: one request, so one 'image resolve' event
+    expect(r.events.filter((m) => m === "image resolve").length).toBe(1);
   });
 
   test("through the engine, a judge decides with no card: no resolve, no wait, and the result never speaks of a card", async () => {

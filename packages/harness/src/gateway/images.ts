@@ -109,11 +109,17 @@ export function validResolution(body: unknown, n: number): ImageResolution | nul
   return ok ? (b as unknown as ImageResolution) : null;
 }
 
+/** One resolve attempt, as the tool logs it: a small fixed outcome, the HTTP status when there was one, the time taken.
+ *  `refused` is a 403 or a 400 (the generation would meet it too and reports it); `stopped` is the turn's stop. */
+export type ImageResolveOutcome =
+  | { outcome: "ok"; status: number; ms: number; resolution: ImageResolution }
+  | { outcome: "not_found" | "refused" | "error" | "timeout" | "stopped"; status?: number; ms: number };
+
 export interface ImageGateway {
   submit(req: ImageRequest, opts: { idempotencyKey: string; signal?: AbortSignal }): Promise<ImageSubmit>;
-  /** What a generation would make, without rendering (`POST /v1/images/resolve`), or null when it cannot say in time:
-   *  an older gateway (404), a timeout, a network error, a 5xx, or a refusal the generation would meet too. */
-  resolve?(req: ImageResolveRequest, opts: { timeoutMs: number; signal?: AbortSignal }): Promise<ImageResolution | null>;
+  /** What a generation would make, without rendering (`POST /v1/images/resolve`): `ok` with the resolution, or why
+   *  not (an older gateway's 404, a 403 or 400, a 5xx or malformed answer or network error, a timeout, a stop). */
+  resolve?(req: ImageResolveRequest, opts: { timeoutMs: number; signal?: AbortSignal }): Promise<ImageResolveOutcome>;
   job(id: string, signal?: AbortSignal): Promise<ImageJob>;
   /** A result's presigned URL, at most `maxBytes`, within `timeoutMs`; no credential is sent. */
   download(url: string, opts: { maxBytes: number; timeoutMs: number; signal?: AbortSignal }): Promise<Uint8Array>;
@@ -328,17 +334,24 @@ export function gatewayImages(cfg: ImageGatewayConfig): ImageGateway {
       return { job: body as unknown as ImageJob };
     },
     async resolve(req, opts) {
+      const started = Date.now();
+      const ms = () => Date.now() - started;
       const ctl = linked(opts.signal);
-      const timer = setTimeout(() => ctl.abort(), opts.timeoutMs);
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        ctl.abort();
+      }, opts.timeoutMs);
       try {
         const res = await f(`${base}/v1/images/resolve`, { method: "POST", headers: headers(), body: JSON.stringify(req), signal: ctl.signal });
         if (!res.ok) {
           await res.body?.cancel().catch(() => {});
-          return null;
+          return { outcome: res.status === 404 ? "not_found" : res.status === 403 || res.status === 400 ? "refused" : "error", status: res.status, ms: ms() };
         }
-        return validResolution(await boundedJson(res, 64 * 1024, () => ctl.abort()), req.n);
+        const resolution = validResolution(await boundedJson(res, 64 * 1024, () => ctl.abort()), req.n);
+        return resolution ? { outcome: "ok", status: res.status, ms: ms(), resolution } : { outcome: "error", status: res.status, ms: ms() };
       } catch {
-        return null;
+        return { outcome: timedOut ? "timeout" : opts.signal?.aborted ? "stopped" : "error", ms: ms() };
       } finally {
         clearTimeout(timer);
       }

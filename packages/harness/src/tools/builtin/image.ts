@@ -13,7 +13,9 @@ import {
   type ImageAskDetail,
 } from "@mlpal/harness-protocol";
 import { probeMedia, readMedia } from "../../display/media";
-import { ImageGatewayError, type ImageGateway, type ImageJob, type ImagePrice, type ImageReference, type ImageResult } from "../../gateway/images";
+import { ImageGatewayError, type ImageGateway, type ImageJob, type ImagePrice, type ImageReference, type ImageResolveOutcome, type ImageResult } from "../../gateway/images";
+import { silentLogger, type Logger } from "../../obs/logger";
+import { noopMetrics, type Metrics } from "../../obs/metrics";
 import type { ModelInfo } from "../../registry/models";
 import { contextRoots, defineTool, err, type Tool, type ToolContext, type ToolResult } from "../types";
 
@@ -68,6 +70,9 @@ export interface GenerateImageDeps {
   resubmitWithinMs?: number;
   /** The longest the card waits for the gateway's resolve (`ImageGateway.resolve`). Default RESOLVE_TIMEOUT_MS. */
   resolveTimeoutMs?: number;
+  /** The engine's log and metrics, as the Show tool takes them: one `image resolve` event per resolve request. */
+  logger?: Logger;
+  metrics?: Metrics;
   /** A non-secret fingerprint of the user who pays (the host's account id), when the host knows it. A resumed call
    *  never repeats a submit for a different payer: the gateway's idempotency is per user, so it would bill twice. */
   payer?: () => string | undefined;
@@ -221,6 +226,21 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
   const pollMs = deps.pollMs ?? 2_000;
   const timeoutMs = deps.timeoutMs ?? 600_000;
   const resubmitWithinMs = deps.resubmitWithinMs ?? RESUBMIT_WITHIN_MS;
+
+  /** One event per resolve request, so a fallback is told apart from health: fixed fields only, never a prompt, a size
+   *  or model string, a path, the key or a response body. */
+  function reportResolve(o: ImageResolveOutcome, routed: boolean): void {
+    const fields = {
+      outcome: o.outcome,
+      ...(o.status !== undefined ? { status: o.status } : {}),
+      ms: Math.round(o.ms),
+      size_adjusted: o.outcome === "ok" && o.resolution.size.applied !== null && o.resolution.size.adjusted,
+      routed,
+    };
+    (deps.logger ?? silentLogger).info("image resolve", fields);
+    (deps.metrics ?? noopMetrics).increment("image.resolve", 1, { outcome: o.outcome });
+    (deps.metrics ?? noopMetrics).histogram("image.resolve_ms", fields.ms, { outcome: o.outcome });
+  }
 
   function references(paths: string[], ctx: ToolContext): (ImageReference & { path: string; sha256: string })[] | ToolResult {
     const out: (ImageReference & { path: string; sha256: string })[] = [];
@@ -468,11 +488,13 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
     resolveAskDetail: async (input, detail, signal) => {
       const i = (input ?? {}) as Partial<Input>;
       if (detail.kind !== "generate_image" || i.job || !deps.images.resolve) return detail;
-      const r = await deps.images.resolve(
+      const o = await deps.images.resolve(
         { model: detail.model, n: detail.count, size: detail.size, quality: detail.quality, reference_images: detail.references.length },
         { timeoutMs: deps.resolveTimeoutMs ?? RESOLVE_TIMEOUT_MS, ...(signal ? { signal } : {}) },
       );
-      if (!r) return detail;
+      reportResolve(o, detail.routed);
+      if (o.outcome !== "ok") return detail;
+      const r = o.resolution;
       // the price follows what will be made: the resolved model, the applied size and the images that come back; a
       // resolved model the engine cannot price drops the estimate rather than show the asked one beside it
       const price = (deps.estimate ?? estimateFromPrices(deps.prices?.() ?? new Map(), deps.models?.() ?? []))({ model: r.resolved_model, n: r.images, quality: detail.quality, size: r.size.applied ?? detail.size, references: detail.references.length });
