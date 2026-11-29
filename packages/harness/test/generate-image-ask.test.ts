@@ -67,9 +67,10 @@ describe("GenerateImage's ask detail is what the call then submits", () => {
     expect((createGenerateImageTool(deps(gw)).askDetail!({ prompt: "a fox", model: "gpt-image-2" }) as ImageAskDetail).reasons).toEqual([]);
   });
 
-  test("through the engine with a gateway that resolves: the card carries what will be made, and the call is told what was shown", async () => {
+  const resolvingRun = async (answer: (ask: AskContext) => Promise<ImageAskDetail | undefined>) => {
     const { gw, submits } = gateway();
-    const resolving: ImageGateway = { ...gw, resolve: async () => ({ resolved_model: "gpt-image-2", size: { requested: "512x512", applied: "816x816", adjusted: true }, images: 4, width: 816, height: 816 }) };
+    let resolves = 0;
+    const resolving: ImageGateway = { ...gw, resolve: async () => (resolves++, { resolved_model: "gpt-image-2", size: { requested: "512x512", applied: "816x816", adjusted: true }, images: 4, width: 816, height: 816 }) };
     const tools = new ToolRegistry();
     tools.register(createGenerateImageTool(deps(resolving)) as never);
     const input = { prompt: "four robots", n: 4, model: "gpt-image-2", size: "512x512" };
@@ -85,15 +86,26 @@ describe("GenerateImage's ask detail is what the call then submits", () => {
         return r;
       },
     };
-    const seen: AskContext[] = [];
-    const s = new AgentSession({ agentId: "a", sessionId: "s2", workspace: "w", cwd: root, model: "test", systemPrompt: "t", tools, store: new LocalStore(join(root, ".store2")), model_client: model, canUseTool: createPolicy({ mode: "autopilot" }), onAsk: async (_req, ask) => (seen.push(ask!), { behavior: "allow" }) });
+    const shown: Array<ImageAskDetail | undefined> = [];
+    const s = new AgentSession({ agentId: "a", sessionId: "s2", workspace: "w", cwd: root, model: "test", systemPrompt: "t", tools, store: new LocalStore(join(root, ".store2")), model_client: model, canUseTool: createPolicy({ mode: "autopilot" }), onAsk: async (_req, ask) => (shown.push(await answer(ask!)), { behavior: "allow" }) });
     const events: EngineEvent[] = [];
     for await (const e of s.run({ text: "robots" })) events.push(e);
-    expect((seen[0]!.askDetail as ImageAskDetail).resolved).toEqual({ model: "gpt-image-2", appliedSize: "816x816", sizeAdjusted: true, width: 816, height: 816, images: 4 });
-    expect(submits.length).toBe(1);
+    return { shown, resolves, submits, result: (events.find((e) => e.type === "tool_result") as { content: string }).content };
+  };
+
+  test("through the engine, a person's card: the host pulls the resolve, the card carries what will be made, and the call is told", async () => {
+    // the host calls resolveAskDetail just before it shows a person the card
+    const r = await resolvingRun(async (ask) => (await ask.resolveAskDetail!()) as ImageAskDetail);
+    expect(r.shown[0]!.resolved).toEqual({ model: "gpt-image-2", appliedSize: "816x816", sizeAdjusted: true, width: 816, height: 816, images: 4 });
+    expect([r.resolves, r.submits.length]).toEqual([1, 1]);
     // the render made 1536×1024 (the test PNG), so the result says it was not what the card said
-    const res = events.find((e) => e.type === "tool_result") as { content: string };
-    expect(res.content).toContain("not as the card said: 1536×1024, not 816×816");
+    expect(r.result).toContain("not as the card said: 1536×1024, not 816×816");
+  });
+
+  test("through the engine, a judge decides with no card: no resolve, no wait, and the result never speaks of a card", async () => {
+    const r = await resolvingRun(async (ask) => ask.askDetail as ImageAskDetail);
+    expect([r.resolves, r.submits.length, r.shown[0]!.resolved]).toEqual([0, 1, undefined]);
+    expect(r.result).not.toContain("card");
   });
 
   test("through the engine: the person's answerer receives the detail on the ask, and the call submits exactly it", async () => {

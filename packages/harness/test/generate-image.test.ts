@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { checkDownload, presignedUrl } from "./image-gateway-fixture";
 import { displayEnvelopeSchema, type DisplayCaps, type ImageAskDetail, type Usage } from "@mlpal/harness-protocol";
-import { gatewayImages, ImageGatewayError, type ImageGateway, type ImageJob, type ImageRequest, type ImageResolution, type ImageResolveRequest, type ImageResult } from "../src/gateway/images";
+import { gatewayImages, ImageGatewayError, validResolution, type ImageGateway, type ImageJob, type ImageRequest, type ImageResolution, type ImageResolveRequest, type ImageResult } from "../src/gateway/images";
 import { createPolicy } from "../src/permission/engine";
 import type { ModelInfo } from "../src/registry/models";
 import { createGenerateImageTool, imageAskReason, type GenerateImageDeps } from "../src/tools/builtin/image";
@@ -220,6 +220,58 @@ describe("the approval card resolves the request first (POST /v1/images/resolve)
       expect([name, await t.resolveAskDetail!({ prompt: "x" }, base)]).toEqual([name, base]);
       expect(Date.now() - started).toBeLessThan(1_000);
     }
+  });
+
+  test("the real client sends exactly model, n, size, quality and a count: no prompt, bytes or paths, edits included", async () => {
+    const calls: Array<{ url: string; method?: string; body: Record<string, unknown> }> = [];
+    const fake = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, method: init?.method, body: JSON.parse(String(init?.body)) });
+      return Response.json({ resolved_model: "gpt-image-2", size: { requested: "1024x1024", applied: "1024x1024", adjusted: false }, images: 1, width: 1024, height: 1024 });
+    }) as unknown as typeof fetch;
+    const gw = gatewayImages({ baseUrl: "https://gw.test/", authorization: () => "k", fetch: fake });
+    const input = { prompt: "a secret prompt", references: ["uploads/ref-a.png", "uploads/ref-b.jpg"], n: 2, quality: "hd", size: "1024x1024" };
+    const t = createGenerateImageTool({ images: gw, models: () => [IMAGE_MODEL], now, estimate: () => 0.01 });
+    await t.resolveAskDetail!(input, t.askDetail!(input)!);
+    expect(calls.map((c) => [c.url, c.method])).toEqual([["https://gw.test/v1/images/resolve", "POST"]]);
+    expect(Object.keys(calls[0]!.body).sort()).toEqual(["model", "n", "quality", "reference_images", "size"]);
+    expect(calls[0]!.body).toEqual({ model: "mlpal", n: 2, size: "1024x1024", quality: "hd", reference_images: 2 });
+    expect(JSON.stringify(calls[0]!.body)).not.toMatch(/secret|uploads|ref-a|base64/);
+  });
+
+  test("a malformed 200 is no resolve; an applied size of null keeps what is known and the size as asked", async () => {
+    const base = { resolved_model: "gpt-image-2", size: { requested: "512x512", applied: "816x816", adjusted: true }, images: 1, width: 816, height: 816 };
+    const bad: Array<[string, unknown]> = [
+      ["null body", null],
+      ["no size", { ...base, size: undefined }],
+      ["size null", { ...base, size: null }],
+      ["empty model", { ...base, resolved_model: "" }],
+      ["images 0", { ...base, images: 0 }],
+      ["images over n", { ...base, images: 3 }],
+      ["images 1.5", { ...base, images: 1.5 }],
+      ["width 0", { ...base, width: 0 }],
+      ["width -5", { ...base, width: -5 }],
+      ["width a string", { ...base, width: "816" }],
+      ["width without height", { ...base, height: null }],
+    ];
+    for (const [name, body] of bad) expect([name, validResolution(body, 2)]).toEqual([name, null]);
+    expect(validResolution(base, 2)).not.toBeNull();
+    // applied null through the tool: the model and image count stand, the size is as asked and not adjusted
+    const gw = new FakeGateway({ resolve: () => ({ ...base, size: { requested: "512x512", applied: null, adjusted: true } }) });
+    const t = createGenerateImageTool({ images: gw, models: () => [IMAGE_MODEL], now, estimate: () => 0.01 });
+    const d = (await t.resolveAskDetail!({ prompt: "x", size: "512x512" }, t.askDetail!({ prompt: "x", size: "512x512" })!)) as ImageAskDetail;
+    expect(d.resolved).toEqual({ model: "gpt-image-2", appliedSize: "512x512", sizeAdjusted: false, width: 816, height: 816, images: 1 });
+  });
+
+  test("a stopped turn does not wait for the resolve", async () => {
+    const fake = ((_u: string, init?: RequestInit) => new Promise<Response>((_r, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))))) as unknown as typeof fetch;
+    const gw = gatewayImages({ baseUrl: "https://gw.test", authorization: () => "k", fetch: fake });
+    const t = createGenerateImageTool({ images: gw, models: () => [IMAGE_MODEL], now, estimate: () => 0.01, resolveTimeoutMs: 10_000 });
+    const stop = new AbortController();
+    const base = t.askDetail!({ prompt: "x" })!;
+    const started = Date.now();
+    setTimeout(() => stop.abort(), 30);
+    expect(await t.resolveAskDetail!({ prompt: "x" }, base, stop.signal)).toEqual(base);
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 
   test("the render differs from the card: the result says so plainly; when it agrees, nothing is added", async () => {
