@@ -27,6 +27,18 @@ export interface GeneratedImage {
   revised_prompt?: string | null;
   content_type?: string;
   size_bytes?: number;
+  /** The image's real pixels as the gateway reports them (mlpal-assistants-service 2a4e060); absent from an older one. */
+  width?: number;
+  height?: number;
+}
+
+/** What was asked and what the model was given (the gateway's AppliedImageParam). `applied` is in the model's own
+ *  terms ("816x816", or "16:9 2K" for a Gemini tier); null when the model has no such setting. */
+export interface AppliedImageParam {
+  requested: string | null;
+  applied: string | null;
+  /** The request was changed to fit the model (256x256 came back 816x816, OpenAI's smallest square). */
+  adjusted: boolean;
 }
 
 export interface ImageResult {
@@ -34,6 +46,9 @@ export interface ImageResult {
   model: string;
   cost: { model_name?: string; provider?: string; images_generated?: number; compute_units: number; input_tokens?: number | null; output_tokens?: number | null };
   routing?: { requested_model?: string; selected_model?: string } | null;
+  /** Requested against applied size and quality; absent from an older gateway, which then reads as before. */
+  size?: AppliedImageParam | null;
+  quality?: AppliedImageParam | null;
 }
 
 export type ImageJob =

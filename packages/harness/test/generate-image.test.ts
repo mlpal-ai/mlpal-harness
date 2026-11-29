@@ -133,6 +133,49 @@ describe("GenerateImage writes the result under media/<date>/ and shows it", () 
   });
 });
 
+describe("GenerateImage states the size really made (gateway 2a4e060: size{requested, applied, adjusted}, width, height)", () => {
+  /** A PNG whose header says w×h: the signature and an IHDR chunk, enough for the probe's header read. */
+  const pngOf = (w: number, h: number) => {
+    const ihdr = Buffer.alloc(25);
+    ihdr.writeUInt32BE(13, 0);
+    ihdr.write("IHDR", 4, "ascii");
+    ihdr.writeUInt32BE(w, 8);
+    ihdr.writeUInt32BE(h, 12);
+    ihdr.set([8, 6, 0, 0, 0], 16);
+    return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), ihdr, Buffer.from([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82])]);
+  };
+  const withSize = (size: ImageResult["size"], px?: { width: number; height: number }): ImageResult => {
+    const r = result(1);
+    return { ...r, data: r.data.map((d) => ({ ...d, ...(px ?? {}) })), ...(size !== undefined ? { size, quality: { requested: "standard", applied: "medium", adjusted: false } } : {}) };
+  };
+  const run = (res: ImageResult, file: Buffer) => tool(new FakeGateway({ submit: () => ({ result: res }), files: { [presignedUrl("img", 0)]: file } }))({ prompt: "A red fox", name: "fox" });
+
+  test("an adjusted size reads as the real pixels with the asked size beside them", async () => {
+    const r = await run(withSize({ requested: "256x256", applied: "816x816", adjusted: true }, { width: 816, height: 816 }), pngOf(816, 816));
+    expect(text(r)).toBe(`wrote media/${DAY}/fox-1.png (816×816, asked 256×256, ${pngOf(816, 816).length} B); 0.04 CU`);
+  });
+
+  test("a size the model took as asked reads as before, with no asked size", async () => {
+    const r = await run(withSize({ requested: "1536x1024", applied: "1536x1024", adjusted: false }, { width: 1536, height: 1024 }), PNG);
+    expect(text(r)).toBe(`wrote media/${DAY}/fox-1.png (1536×1024, ${PNG.length} B); 0.04 CU`);
+  });
+
+  test("an older gateway that sends none of the new fields reads exactly as today", async () => {
+    const r = await run(result(1), PNG);
+    expect(text(r)).toBe(`wrote media/${DAY}/fox-1.png (1536×1024, ${PNG.length} B); 0.04 CU`);
+  });
+
+  test("the saved file's pixels win when the gateway's width and height disagree with them", async () => {
+    const r = await run(withSize({ requested: "256x256", applied: "816x816", adjusted: true }, { width: 816, height: 816 }), PNG);
+    expect(text(r)).toBe(`wrote media/${DAY}/fox-1.png (1536×1024, asked 256×256, ${PNG.length} B); 0.04 CU`);
+  });
+
+  test("a preset or ratio the gateway adjusted is named as asked", async () => {
+    const r = await run(withSize({ requested: "16:9", applied: "1536x1024", adjusted: true }, { width: 1536, height: 1024 }), PNG);
+    expect(text(r)).toBe(`wrote media/${DAY}/fox-1.png (1536×1024, asked 16:9, ${PNG.length} B); 0.04 CU`);
+  });
+});
+
 describe("GenerateImage's typed errors", () => {
   const failing = (e: ImageGatewayError) => new FakeGateway({ submit: () => { throw e; } });
   test("403, 402, 429 and 409 from the gateway", async () => {

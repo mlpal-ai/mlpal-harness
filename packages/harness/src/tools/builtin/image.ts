@@ -526,6 +526,9 @@ function notSaved(result: ImageResult, jobId: string, written: string[], failure
   );
 }
 
+/** A size as a person reads it: "256x256" as "256×256"; a preset or ratio as it is. */
+const sizeWords = (s: string) => s.replace(/^(\d+)x(\d+)$/, "$1×$2");
+
 /** The step: what the model reads, and the engine-written image or image_set block. */
 function shown(prompt: string, result: ImageResult, paths: string[], key: string, ctx: ToolContext): ToolResult {
   const cu = result.cost.compute_units;
@@ -539,9 +542,15 @@ function shown(prompt: string, result: ImageResult, paths: string[], key: string
   const spec = kind === "image" ? { path: paths[0], alt, made_by } : { images: paths.map((p) => ({ path: p, alt })), made_by };
   const lead = `Made with ${model} from the prompt: ${prompt.replace(/\s+/g, " ").slice(0, 500)}${revised ? `\nAs the model read it: ${revised.replace(/\s+/g, " ").slice(0, 500)}` : ""}\nCost: ${cu} CU.`;
   const check = checkShowInput({ block_id: blockId, kind, spec, fallback: { text: lead } }, { kinds: new Set([kind]), media });
-  const sizes = paths.map((p) => {
+  // the real pixels, and the asked size beside them when the gateway says it changed it to fit the model. The saved
+  // file's own header is the source of truth; the gateway's width and height stand in only when the file cannot be read
+  const asked = result.size?.adjusted && result.size.requested ? `asked ${sizeWords(result.size.requested)}` : null;
+  const sizes = paths.map((p, i) => {
     const f = media.get(p)!;
-    return "code" in f ? p : `${p} (${f.width ?? "?"}×${f.height ?? "?"}, ${humanBytes(f.bytes)})`;
+    const g = result.data[i];
+    const px = "code" in f ? (g?.width && g.height ? `${g.width}×${g.height}` : null) : `${f.width ?? "?"}×${f.height ?? "?"}`;
+    const parts = [px, px ? asked : null, "code" in f ? null : humanBytes(f.bytes)].filter((x): x is string => Boolean(x));
+    return parts.length ? `${p} (${parts.join(", ")})` : p;
   });
   const line = `wrote ${sizes.join(", ")}; ${cu} CU`;
   if (!check.ok) {

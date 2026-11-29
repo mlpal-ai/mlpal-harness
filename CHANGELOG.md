@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### engine-media: a generated image states the size really made (2026-11-29)
+
+- `ImageResult` reads the gateway's optional `size` and `quality` (`AppliedImageParam {requested, applied,
+  adjusted}`, mlpal-assistants-service 2a4e060) and each image's optional `width` and `height`.
+- GenerateImage's step line gives the real pixels and, when the gateway adjusted the size, the asked size beside
+  them: "media/…/fox-1.png (816×816, asked 256×256, 3.1 KB)".
+- The saved file's own header is the source of truth. The gateway's width and height stand in only when the file
+  cannot be read.
+- An older gateway that sends none of these fields reads exactly as before.
+- The approval card is unchanged until the gateway can resolve a request without rendering.
+
 ### Protocol 0.28.0: media kinds, the arc mark, hop_home and tools_admin in one line (additive, 2026-11-28)
 
 `next/engine-2026-11-28` merges `feat/media-kinds`, `feat/hop-home`, `feat/tools-admin` and `fix/decompose-quoting`
