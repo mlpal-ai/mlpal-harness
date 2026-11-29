@@ -76,7 +76,8 @@ describe("the image ask by cost", () => {
     const { gw, state } = gateway(() => ({ outcome: "not_found", status: 404, ms: 1 }));
     const r = await run(tool(gw, { estimate: () => 0.01 }), { prompt: "a fox", model: "gpt-image-2" });
     expect([r.asks.length, state.resolves, state.submits]).toEqual([0, 0, 1]);
-    expect(r.result).toMatch(/^wrote media\/2026-11-29\/a-fox-1\.png \(1536×1024, \d+ B\); 0\.01 CU$/);
+    // the step line (the event's content goes on with the block's fallback text)
+    expect(r.result.split("\n")[0]).toMatch(/^wrote media\/2026-11-29\/a-fox-1\.png \(1536×1024, \d+ B\); 0\.01 CU$/);
   });
 
   test("several images or hd under the threshold no longer ask", async () => {
