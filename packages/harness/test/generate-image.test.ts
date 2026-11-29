@@ -222,6 +222,26 @@ describe("the approval card resolves the request first (POST /v1/images/resolve)
     }
   });
 
+  test("the estimate follows the resolution: asked 2, resolved 1 is priced for 1; an unpriced resolved model has none; no resolution keeps today's", async () => {
+    const prices = new Map([["gpt-image-2", { rateUnit: "per_image", inputCuRate: 0.04, outputCuRate: 0.04 }], ["gemini-3.1-flash-image", { rateUnit: "per_image", inputCuRate: 0.02, outputCuRate: 0.02 }]]);
+    const models = () => [IMAGE_MODEL, { ...IMAGE_MODEL, tag: "gemini-3.1-flash-image" }];
+    const make = (resolve: (() => ImageResolution | null) | undefined) => createGenerateImageTool({ images: new FakeGateway(resolve ? { resolve } : {}), models, prices: () => prices, now });
+    const input = { prompt: "x", n: 2, model: "gpt-image-2" };
+    // no resolution: today's estimate, for what was asked (2 × 0.04)
+    const plain = make(undefined);
+    const asked = plain.askDetail!(input) as ImageAskDetail;
+    expect(asked.estimateCu).toBeCloseTo(0.08, 9);
+    expect(((await plain.resolveAskDetail!(input, asked)) as ImageAskDetail).estimateCu).toBeCloseTo(0.08, 9);
+    // resolved to one image of another priced model: priced for what will be made (1 × 0.02)
+    const one = make(() => resolution({ resolved_model: "gemini-3.1-flash-image", size: { requested: "1024x1024", applied: "1:1 1K", adjusted: false }, images: 1, width: 1024, height: 1024 }));
+    const d1 = (await one.resolveAskDetail!(input, one.askDetail!(input)!)) as ImageAskDetail;
+    expect([d1.resolved?.images, d1.estimateCu]).toEqual([1, 0.02]);
+    // resolved to a model the engine has no price for: no estimate on the card, never the asked one
+    const unpriced = make(() => resolution({ resolved_model: "gpt-image-2.6-sunburst", images: 2 }));
+    const d2 = (await unpriced.resolveAskDetail!(input, unpriced.askDetail!(input)!)) as ImageAskDetail;
+    expect([d2.resolved?.model, "estimateCu" in d2]).toEqual(["gpt-image-2.6-sunburst", false]);
+  });
+
   test("the real client sends exactly model, n, size, quality and a count: no prompt, bytes or paths, edits included", async () => {
     const calls: Array<{ url: string; method?: string; body: Record<string, unknown> }> = [];
     const fake = (async (url: string, init?: RequestInit) => {

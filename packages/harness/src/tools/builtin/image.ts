@@ -473,8 +473,13 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
         { timeoutMs: deps.resolveTimeoutMs ?? RESOLVE_TIMEOUT_MS, ...(signal ? { signal } : {}) },
       );
       if (!r) return detail;
+      // the price follows what will be made: the resolved model, the applied size and the images that come back; a
+      // resolved model the engine cannot price drops the estimate rather than show the asked one beside it
+      const price = (deps.estimate ?? estimateFromPrices(deps.prices?.() ?? new Map(), deps.models?.() ?? []))({ model: r.resolved_model, n: r.images, quality: detail.quality, size: r.size.applied ?? detail.size, references: detail.references.length });
+      const { estimateCu: _asked, ...rest } = detail;
       return {
-        ...detail,
+        ...rest,
+        ...(price !== null ? { estimateCu: price } : {}),
         resolved: {
           model: r.resolved_model,
           // no applied size (the model has no such setting): what it does know stands, the size stays as asked
