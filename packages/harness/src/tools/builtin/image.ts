@@ -465,20 +465,21 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
     askDetail: (input) => imageAskDetail((input ?? {}) as Partial<Input>, deps),
     // just before a person sees the card: what the gateway says it will make. Any non-answer (an older gateway's 404, a
     // timeout, a 5xx, a refusal the generation would meet too and report) leaves the card as it was
-    resolveAskDetail: async (input, detail) => {
+    resolveAskDetail: async (input, detail, signal) => {
       const i = (input ?? {}) as Partial<Input>;
       if (detail.kind !== "generate_image" || i.job || !deps.images.resolve) return detail;
       const r = await deps.images.resolve(
         { model: detail.model, n: detail.count, size: detail.size, quality: detail.quality, reference_images: detail.references.length },
-        { timeoutMs: deps.resolveTimeoutMs ?? RESOLVE_TIMEOUT_MS },
+        { timeoutMs: deps.resolveTimeoutMs ?? RESOLVE_TIMEOUT_MS, ...(signal ? { signal } : {}) },
       );
       if (!r) return detail;
       return {
         ...detail,
         resolved: {
           model: r.resolved_model,
+          // no applied size (the model has no such setting): what it does know stands, the size stays as asked
           appliedSize: r.size.applied ?? detail.size,
-          sizeAdjusted: r.size.adjusted,
+          sizeAdjusted: r.size.applied !== null && r.size.adjusted,
           ...(typeof r.width === "number" && typeof r.height === "number" ? { width: r.width, height: r.height } : {}),
           images: r.images,
         },

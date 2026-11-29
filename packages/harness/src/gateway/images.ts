@@ -27,7 +27,7 @@ export interface GeneratedImage {
   revised_prompt?: string | null;
   content_type?: string;
   size_bytes?: number;
-  /** The image's real pixels as the gateway reports them (mlpal-assistants-service 2a4e060); absent from an older one. */
+  /** The image's real pixels as the gateway reports them; absent from an older gateway. */
   width?: number;
   height?: number;
 }
@@ -85,11 +85,28 @@ export interface ImageResolveRequest {
 /** The gateway's answer to a resolve (ImageResolveResponse), as the engine reads it. */
 export interface ImageResolution {
   resolved_model: string;
+  /** `applied` null: the model has no such setting, and the size stays as asked. */
   size: AppliedImageParam;
   quality?: AppliedImageParam;
   images: number;
   width: number | null;
   height: number | null;
+}
+
+/** A resolve's answer, checked in range as well as in type, or null (then the card is as it was): a model tag of 1-120
+ *  characters, 1 to `n` images, pixels positive integers or both null, an applied size a string or null (the model has
+ *  no such setting: the size stays as asked). */
+export function validResolution(body: unknown, n: number): ImageResolution | null {
+  if (typeof body !== "object" || body === null) return null;
+  const b = body as Record<string, unknown>;
+  const size = b.size as Record<string, unknown> | null | undefined;
+  const pixel = (v: unknown) => v === null || v === undefined || (Number.isInteger(v) && (v as number) > 0);
+  const ok =
+    typeof b.resolved_model === "string" && b.resolved_model.length > 0 && b.resolved_model.length <= 120 &&
+    Number.isInteger(b.images) && (b.images as number) >= 1 && (b.images as number) <= n &&
+    typeof size === "object" && size !== null && (typeof size.applied === "string" || size.applied === null) && typeof size.adjusted === "boolean" &&
+    pixel(b.width) && pixel(b.height) && (b.width == null) === (b.height == null);
+  return ok ? (b as unknown as ImageResolution) : null;
 }
 
 export interface ImageGateway {
@@ -315,10 +332,11 @@ export function gatewayImages(cfg: ImageGatewayConfig): ImageGateway {
       const timer = setTimeout(() => ctl.abort(), opts.timeoutMs);
       try {
         const res = await f(`${base}/v1/images/resolve`, { method: "POST", headers: headers(), body: JSON.stringify(req), signal: ctl.signal });
-        if (!res.ok) return null;
-        const body = (await boundedJson(res, 64 * 1024, () => ctl.abort())) as Partial<ImageResolution>;
-        const ok = typeof body.resolved_model === "string" && typeof body.images === "number" && body.size !== undefined && typeof body.size?.applied === "string" && typeof body.size.adjusted === "boolean";
-        return ok ? (body as ImageResolution) : null;
+        if (!res.ok) {
+          await res.body?.cancel().catch(() => {});
+          return null;
+        }
+        return validResolution(await boundedJson(res, 64 * 1024, () => ctl.abort()), req.n);
       } catch {
         return null;
       } finally {
