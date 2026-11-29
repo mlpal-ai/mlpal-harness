@@ -237,9 +237,17 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
       size_adjusted: o.outcome === "ok" && o.resolution.size.applied !== null && o.resolution.size.adjusted,
       routed,
     };
-    (deps.logger ?? silentLogger).info("image resolve", fields);
-    (deps.metrics ?? noopMetrics).increment("image.resolve", 1, { outcome: o.outcome });
-    (deps.metrics ?? noopMetrics).histogram("image.resolve_ms", fields.ms, { outcome: o.outcome });
+    // a sink that throws loses only its line, never the card's facts
+    const guard = (f: () => void) => {
+      try {
+        f();
+      } catch {
+        // reporting is best effort
+      }
+    };
+    guard(() => (deps.logger ?? silentLogger).info("image resolve", fields));
+    guard(() => (deps.metrics ?? noopMetrics).increment("image.resolve", 1, { outcome: o.outcome }));
+    guard(() => (deps.metrics ?? noopMetrics).histogram("image.resolve_ms", fields.ms, { outcome: o.outcome }));
   }
 
   function references(paths: string[], ctx: ToolContext): (ImageReference & { path: string; sha256: string })[] | ToolResult {
@@ -499,8 +507,13 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
       // resolved model the engine cannot price drops the estimate rather than show the asked one beside it
       const price = (deps.estimate ?? estimateFromPrices(deps.prices?.() ?? new Map(), deps.models?.() ?? []))({ model: r.resolved_model, n: r.images, quality: detail.quality, size: r.size.applied ?? detail.size, references: detail.references.length });
       const { estimateCu: _asked, ...rest } = detail;
-      // the reasons describe the card a person sees: a price drops "no estimate", the loss of one adds it
-      const reasons = price !== null ? detail.reasons.filter((x) => x !== "no_estimate") : detail.reasons.includes("no_estimate") ? detail.reasons : [...detail.reasons, "no_estimate" as const];
+      // the reasons describe the card a person sees: the price ones are recomputed from the price it shows, in the order
+      // askReasons gives them (a resolved price over the threshold adds "over_threshold", one under removes it)
+      const limit = deps.askOverCu ?? IMAGE_ASK_OVER_CU;
+      const reasons = [
+        ...detail.reasons.filter((x) => x !== "no_estimate" && x !== "over_threshold"),
+        ...(price === null ? (["no_estimate"] as const) : price > limit ? (["over_threshold"] as const) : []),
+      ];
       return {
         ...rest,
         reasons,

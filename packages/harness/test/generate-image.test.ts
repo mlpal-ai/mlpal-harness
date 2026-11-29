@@ -307,6 +307,34 @@ describe("the approval card resolves the request first (POST /v1/images/resolve)
     expect(events).toEqual([]);
   });
 
+  test("over_threshold follows the price the card shows: a resolved price over the limit adds it, one under removes it", async () => {
+    const prices = new Map([["gpt-image-2", { rateUnit: "per_image", inputCuRate: 0.01, outputCuRate: 0.01 }], ["gemini-3-pro-image", { rateUnit: "per_image", inputCuRate: 0.05, outputCuRate: 0.05 }]]);
+    const models = () => [IMAGE_MODEL, { ...IMAGE_MODEL, tag: "gemini-3-pro-image" }];
+    const make = (to: string) => createGenerateImageTool({ images: new FakeGateway({ resolve: () => resolution({ resolved_model: to }) }), models, prices: () => prices, now });
+    // asked a cheap model (0.01, under 0.02); the gateway will use a dear one (0.05): over_threshold joins
+    const up = make("gemini-3-pro-image");
+    const cheap = up.askDetail!({ prompt: "x", model: "gpt-image-2" }) as ImageAskDetail;
+    expect(cheap.reasons).toEqual([]);
+    expect(((await up.resolveAskDetail!({ prompt: "x", model: "gpt-image-2" }, cheap)) as ImageAskDetail).reasons).toEqual(["over_threshold"]);
+    // asked a dear one with hd; the gateway will use the cheap one: over_threshold goes, hd stays
+    const down = make("gpt-image-2");
+    const dear = down.askDetail!({ prompt: "x", model: "gemini-3-pro-image", quality: "hd" }) as ImageAskDetail;
+    expect(dear.reasons).toEqual(["hd", "over_threshold"]);
+    expect(((await down.resolveAskDetail!({ prompt: "x", model: "gemini-3-pro-image", quality: "hd" }, dear)) as ImageAskDetail).reasons).toEqual(["hd"]);
+  });
+
+  test("a logger or metrics sink that throws loses only its line: the resolution is still on the card", async () => {
+    const boom = () => {
+      throw new Error("sink down");
+    };
+    const logger = { child: () => logger, log: boom, debug: boom, warn: boom, error: boom, info: boom } as never;
+    const metrics = { increment: boom, histogram: boom };
+    const fake = (async () => Response.json({ resolved_model: "gpt-image-2", size: { requested: "512x512", applied: "816x816", adjusted: true }, images: 1, width: 816, height: 816 })) as unknown as typeof fetch;
+    const t = createGenerateImageTool({ images: gatewayImages({ baseUrl: "https://gw.test", authorization: () => "k", fetch: fake }), models: () => [IMAGE_MODEL], now, estimate: () => 0.01, logger, metrics });
+    const d = (await t.resolveAskDetail!({ prompt: "x", size: "512x512" }, t.askDetail!({ prompt: "x", size: "512x512" })!)) as ImageAskDetail;
+    expect(d.resolved).toEqual({ model: "gpt-image-2", appliedSize: "816x816", sizeAdjusted: true, width: 816, height: 816, images: 1 });
+  });
+
   test("the real client sends exactly model, n, size, quality and a count: no prompt, bytes or paths, edits included", async () => {
     const calls: Array<{ url: string; method?: string; body: Record<string, unknown> }> = [];
     const fake = (async (url: string, init?: RequestInit) => {
