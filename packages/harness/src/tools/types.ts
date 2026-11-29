@@ -35,6 +35,8 @@ export interface ToolContext {
   spend?: (usage: Usage, opts?: { once?: string }) => Promise<void>;
   /** This call's durable journal: what a tool with an outside effect must find again if its engine dies mid-call. */
   journal?: ToolJournal;
+  /** What the person was shown and approved for this call (`Tool.askDetail`, refined), when they were asked. */
+  askDetail?: ToolAskDetail;
 }
 
 /** A tool's durable notes about its own calls (the session's `tool_journal` events). */
@@ -186,6 +188,9 @@ export interface Tool<I = unknown> {
   /** Per-CALL: what the call will do, stated for the person's approval card (GenerateImage: count, size, model,
    *  destination, estimate, and why it asks), or null. Carried on the ask; it never decides anything. */
   askDetail?(input: unknown): ToolAskDetail | null;
+  /** The detail refined just before a person sees it (GenerateImage asks the gateway what the request will make). Called
+   *  only when the call goes to a person; it never decides anything, and a failure shows the detail as it was. */
+  resolveAskDetail?(input: unknown, detail: ToolAskDetail): Promise<ToolAskDetail>;
   /** The input keys this tool declares. A key outside it may never reach the tool, so a rule that reads arguments
    *  cannot judge that call. Absent: any key. */
   declaredArgs?: ReadonlySet<string>;
@@ -252,6 +257,7 @@ export function defineTool<I>(def: {
   call: (input: I, ctx: ToolContext) => Promise<ToolResult>;
   recover?: (input: I, ctx: ToolContext) => Promise<ToolResult>;
   askDetail?: (input: unknown) => ToolAskDetail | null;
+  resolveAskDetail?: (input: unknown, detail: ToolAskDetail) => Promise<ToolAskDetail>;
 }): Tool<I> {
   const js = zodToJsonSchema(def.schema, { $refStrategy: "none" }) as Record<string, unknown>;
   // A schema that is no plain object (a union) says nothing about its keys here, and zod is its contract at the call.
@@ -272,6 +278,7 @@ export function defineTool<I>(def: {
     ...(def.alwaysAsk ? { alwaysAsk: def.alwaysAsk } : {}),
     ...(def.recover ? { recover: def.recover } : {}),
     ...(def.askDetail ? { askDetail: def.askDetail } : {}),
+    ...(def.resolveAskDetail ? { resolveAskDetail: def.resolveAskDetail } : {}),
     ...(declared ? { declaredArgs: declared } : {}),
     schema: def.schema,
     jsonSchema: js,

@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { checkDownload, presignedUrl } from "./image-gateway-fixture";
-import { displayEnvelopeSchema, type DisplayCaps, type Usage } from "@mlpal/harness-protocol";
-import { gatewayImages, ImageGatewayError, type ImageGateway, type ImageJob, type ImageRequest, type ImageResult } from "../src/gateway/images";
+import { displayEnvelopeSchema, type DisplayCaps, type ImageAskDetail, type Usage } from "@mlpal/harness-protocol";
+import { gatewayImages, ImageGatewayError, type ImageGateway, type ImageJob, type ImageRequest, type ImageResolution, type ImageResolveRequest, type ImageResult } from "../src/gateway/images";
 import { createPolicy } from "../src/permission/engine";
 import type { ModelInfo } from "../src/registry/models";
 import { createGenerateImageTool, imageAskReason, type GenerateImageDeps } from "../src/tools/builtin/image";
@@ -22,10 +22,16 @@ const now = () => new Date(`${DAY}T10:00:00Z`);
 /** A scripted gateway: records every submit, answers from `script`, serves `files` by URL. */
 class FakeGateway implements ImageGateway {
   submits: Array<{ req: ImageRequest; key: string }> = [];
+  resolves: ImageResolveRequest[] = [];
+  /** An older gateway answers the route with a 404: null, as the real client reads it. */
+  async resolve(req: ImageResolveRequest) {
+    this.resolves.push(req);
+    return this.script.resolve ? this.script.resolve(req) : null;
+  }
   polls = 0;
   downloads: string[] = [];
   constructor(
-    private readonly script: { submit?: (req: ImageRequest, key: string) => { job: ImageJob } | { result: ImageResult }; jobs?: ImageJob[]; files?: Record<string, Uint8Array | ImageGatewayError> } = {},
+    private readonly script: { submit?: (req: ImageRequest, key: string) => { job: ImageJob } | { result: ImageResult }; jobs?: ImageJob[]; files?: Record<string, Uint8Array | ImageGatewayError>; resolve?: (req: ImageResolveRequest) => ImageResolution | null } = {},
   ) {}
   async submit(req: ImageRequest, opts: { idempotencyKey: string }) {
     this.submits.push({ req, key: opts.idempotencyKey });
@@ -173,6 +179,71 @@ describe("GenerateImage states the size really made (gateway 2a4e060: size{reque
   test("a preset or ratio the gateway adjusted is named as asked", async () => {
     const r = await run(withSize({ requested: "16:9", applied: "1536x1024", adjusted: true }, { width: 1536, height: 1024 }), PNG);
     expect(text(r)).toBe(`wrote media/${DAY}/fox-1.png (1536×1024, asked 16:9, ${PNG.length} B); 0.04 CU`);
+  });
+});
+
+describe("the approval card resolves the request first (POST /v1/images/resolve), and the result says what differed", () => {
+  const resolution = (o: Partial<ImageResolution>): ImageResolution => ({ resolved_model: "gpt-image-2.6-sunburst", size: { requested: "512x512", applied: "816x816", adjusted: true }, images: 1, width: 816, height: 816, ...o });
+  const refine = async (gw: ImageGateway, input: Record<string, unknown>) => {
+    const t = createGenerateImageTool({ images: gw, models: () => [IMAGE_MODEL], now, sleep: async () => {}, estimate: () => 0.01 });
+    return t.resolveAskDetail!(input, t.askDetail!(input)!) as Promise<ImageAskDetail>;
+  };
+
+  test("an adjusted size: the model the router picks, the applied size, the pixels; the request carries no prompt or image bytes", async () => {
+    const gw = new FakeGateway({ resolve: () => resolution({}) });
+    const d = await refine(gw, { prompt: "a secret prompt", size: "512x512", references: ["uploads/ref-a.png"] });
+    expect(d.resolved).toEqual({ model: "gpt-image-2.6-sunburst", appliedSize: "816x816", sizeAdjusted: true, width: 816, height: 816, images: 1 });
+    expect(gw.resolves).toEqual([{ model: "mlpal", n: 1, size: "512x512", quality: "standard", reference_images: 1 }]);
+    expect(JSON.stringify(gw.resolves)).not.toContain("secret");
+  });
+
+  test("as asked; Gemini's terms with no pixels; fewer images than asked", async () => {
+    expect((await refine(new FakeGateway({ resolve: () => resolution({ size: { requested: "1024x1024", applied: "1024x1024", adjusted: false }, width: 1024, height: 1024 }) }), { prompt: "x" })).resolved).toMatchObject({ appliedSize: "1024x1024", sizeAdjusted: false });
+    const gemini = await refine(new FakeGateway({ resolve: () => resolution({ resolved_model: "gemini-3.1-flash-image", size: { requested: "3:2", applied: "3:2 1K", adjusted: false }, width: null, height: null }) }), { prompt: "x", size: "3:2" });
+    expect(gemini.resolved).toEqual({ model: "gemini-3.1-flash-image", appliedSize: "3:2 1K", sizeAdjusted: false, images: 1 });
+    expect((await refine(new FakeGateway({ resolve: () => resolution({ images: 1 }) }), { prompt: "x", n: 4 })).resolved).toMatchObject({ images: 1 });
+  });
+
+  test("an older gateway's 404, a timeout, a 5xx, and a 403 the generation reports itself leave the card exactly as today", async () => {
+    const answers: Record<string, () => Promise<Response>> = {
+      "404": async () => new Response("not found", { status: 404 }),
+      "503": async () => new Response(JSON.stringify({ error: { code: "model_not_priced" } }), { status: 503 }),
+      "403": async () => new Response(JSON.stringify({ error: { code: "model_not_allowed" } }), { status: 403 }),
+      timeout: () => new Promise<Response>(() => {}),
+    };
+    for (const [name, answer] of Object.entries(answers)) {
+      const fake = ((_u: string, init?: RequestInit) => (name === "timeout" ? new Promise<Response>((_r, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted")))) : answer())) as unknown as typeof fetch;
+      const gw = gatewayImages({ baseUrl: "https://gw.test", authorization: () => "k", fetch: fake });
+      const t = createGenerateImageTool({ images: gw, models: () => [IMAGE_MODEL], now, estimate: () => 0.01, resolveTimeoutMs: 50 });
+      const base = t.askDetail!({ prompt: "x" })!;
+      const started = Date.now();
+      expect([name, await t.resolveAskDetail!({ prompt: "x" }, base)]).toEqual([name, base]);
+      expect(Date.now() - started).toBeLessThan(1_000);
+    }
+  });
+
+  test("the render differs from the card: the result says so plainly; when it agrees, nothing is added", async () => {
+    const shown = { ...createGenerateImageTool({ images: new FakeGateway(), models: () => [IMAGE_MODEL], now, estimate: () => 0.01 }).askDetail!({ prompt: "x" })!, resolved: { model: "gpt-image-2.6-sunburst", appliedSize: "816x816", sizeAdjusted: true, width: 816, height: 816, images: 1 } } as ImageAskDetail;
+    const res = { ...result(1), routing: { requested_model: "mlpal", resolved_model: "gpt-image-2" } };
+    const t = createGenerateImageTool({ images: new FakeGateway({ submit: () => ({ result: res }) }), models: () => [IMAGE_MODEL], now, sleep: async () => {} });
+    const r = await t.call({ prompt: "A red fox", name: "fox" } as never, { cwd: root, roots: [root], toolUseId: "toolu_card", askDetail: shown });
+    expect(text(r)).toBe(`wrote media/${DAY}/fox-1.png (1536×1024, ${PNG.length} B); 0.04 CU; not as the card said: gpt-image-2, not gpt-image-2.6-sunburst; 1536×1024, not 816×816`);
+    const agrees = { ...shown, resolved: { ...shown.resolved!, model: "gpt-image-2", width: 1536, height: 1024 } } as ImageAskDetail;
+    const same = await t.call({ prompt: "A red fox", name: "fox2" } as never, { cwd: root, roots: [root], toolUseId: "toolu_card2", askDetail: agrees });
+    expect(text(same)).toBe(`wrote media/${DAY}/fox2-1.png (1536×1024, ${PNG.length} B); 0.04 CU`);
+  });
+
+  test("a 502 image_not_returned reads as the model declining with no charge, and is not tried again", async () => {
+    const gw = new FakeGateway({ submit: () => { throw new ImageGatewayError(502, "You were not charged.", "image_not_returned"); } });
+    const r = await tool(gw)({ prompt: "x" });
+    expect([code(r), text(r).includes("nothing was charged"), text(r).includes("do not try again on your own"), gw.submits.length, spent.length]).toEqual(["IMAGE_REFUSED", true, true, 1, 0]);
+    const job = new FakeGateway({ submit: () => ({ job: { status: "queued", id: "j" } }), jobs: [{ status: "failed", id: "j", error: { code: "image_not_returned", message: "You were not charged." } }] });
+    expect(code(await tool(job)({ prompt: "x" }))).toBe("IMAGE_REFUSED");
+  });
+
+  test("an older gateway's 200 with no image keeps today's handling (paid and not saved)", async () => {
+    const r = await tool(new FakeGateway({ submit: () => ({ result: { ...result(1), data: [] } }) }))({ prompt: "x" });
+    expect([code(r), text(r).includes("the gateway returned no image")]).toEqual(["IMAGE_NOT_SAVED", true]);
   });
 });
 

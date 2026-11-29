@@ -11,7 +11,21 @@
 - The saved file's own header is the source of truth. The gateway's width and height stand in only when the file
   cannot be read.
 - An older gateway that sends none of these fields reads exactly as before.
-- The approval card is unchanged until the gateway can resolve a request without rendering.
+- The approval card asks the gateway first (`POST /v1/images/resolve`, gateway branch feat/image-resolve):
+  - `ImageGateway.resolve` sends the model, n, size, quality and a count of reference images; never the prompt
+    or any image bytes.
+  - `Tool.resolveAskDetail` runs only when a person is asked, with a 1.5 s limit (`RESOLVE_TIMEOUT_MS`).
+  - The answer goes on the card as `askDetail.resolved: ImageAskResolution {model, appliedSize, sizeAdjusted,
+    width?, height?, images}` (protocol 0.28.0, optional).
+  - A 404 (an older gateway), a timeout, a network error, a 5xx, a 403 or a 400 leave the card as it was. The
+    generation then reports any refusal itself, as today.
+- The approved detail reaches the call (`ToolContext.askDetail`). When the render's model, pixels or image count
+  differ from the card, the step line adds "not as the card said: …".
+- The model named in the result is the render's `routing.resolved_model`; it was read from a field the gateway
+  never sends.
+- A 502 `image_not_returned`, and a job that fails with that code, is `IMAGE_REFUSED`: the model returned no image,
+  nothing was charged, and it is not tried again on its own. An older gateway's 200 with no image keeps
+  `IMAGE_NOT_SAVED`.
 
 ### Protocol 0.28.0: media kinds, the arc mark, hop_home and tools_admin in one line (additive, 2026-11-28)
 

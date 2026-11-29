@@ -413,6 +413,25 @@ export interface ImageAskDetail {
   estimateCu?: number;
   /** Why the person is asked, whatever the mode; empty when only the mode asks. */
   reasons: Array<"several_images" | "hd" | "over_threshold" | "no_estimate">;
+  /** What the gateway says this request will make (its resolve, asked just before the card), when it answered in time.
+   *  Absent from an older gateway, after a timeout or an error: word the card from the fields above, as before. */
+  resolved?: ImageAskResolution;
+}
+
+/** A request resolved without rendering (the gateway's `POST /v1/images/resolve`). The render right after agrees unless a
+ *  model is paused or the catalog changes in between; the result then says what differed. */
+export interface ImageAskResolution {
+  /** The model that will make it: for `"mlpal"`, the one the router picks now. */
+  model: string;
+  /** The size the model will be given, in its own terms: "816x816", or "3:2 1K" for a Gemini tier. */
+  appliedSize: string;
+  /** The asked size (`size`) was changed to fit the model: 512x512 becomes 816x816, gpt-image-2's smallest square. */
+  sizeAdjusted: boolean;
+  /** The pixels it will produce, when known before rendering (absent for "auto" and Gemini's 512 px tier). */
+  width?: number;
+  height?: number;
+  /** How many images will come back: 1 for Gemini, dall-e-3 and any edit, whatever `count` asked. */
+  images: number;
 }
 
 export interface PendingApproval {

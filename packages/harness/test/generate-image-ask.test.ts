@@ -67,6 +67,35 @@ describe("GenerateImage's ask detail is what the call then submits", () => {
     expect((createGenerateImageTool(deps(gw)).askDetail!({ prompt: "a fox", model: "gpt-image-2" }) as ImageAskDetail).reasons).toEqual([]);
   });
 
+  test("through the engine with a gateway that resolves: the card carries what will be made, and the call is told what was shown", async () => {
+    const { gw, submits } = gateway();
+    const resolving: ImageGateway = { ...gw, resolve: async () => ({ resolved_model: "gpt-image-2", size: { requested: "512x512", applied: "816x816", adjusted: true }, images: 4, width: 816, height: 816 }) };
+    const tools = new ToolRegistry();
+    tools.register(createGenerateImageTool(deps(resolving)) as never);
+    const input = { prompt: "four robots", n: 4, model: "gpt-image-2", size: "512x512" };
+    const scripts: ModelResult[] = [
+      { model: "test", message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_r", name: "GenerateImage", input }] }, usage: { input_tokens: 1, output_tokens: 1 }, stopReason: "tool_use" },
+      { model: "test", message: { role: "assistant", content: [{ type: "text", text: "done" }] }, usage: { input_tokens: 1, output_tokens: 1 }, stopReason: "end_turn" },
+    ];
+    let i = 0;
+    const model: ModelClient = {
+      async *stream(_r: ModelRequest): AsyncGenerator<never, ModelResult, void> {
+        const r = scripts[i++];
+        if (!r) throw new GatewayError("script exhausted", 500);
+        return r;
+      },
+    };
+    const seen: AskContext[] = [];
+    const s = new AgentSession({ agentId: "a", sessionId: "s2", workspace: "w", cwd: root, model: "test", systemPrompt: "t", tools, store: new LocalStore(join(root, ".store2")), model_client: model, canUseTool: createPolicy({ mode: "autopilot" }), onAsk: async (_req, ask) => (seen.push(ask!), { behavior: "allow" }) });
+    const events: EngineEvent[] = [];
+    for await (const e of s.run({ text: "robots" })) events.push(e);
+    expect((seen[0]!.askDetail as ImageAskDetail).resolved).toEqual({ model: "gpt-image-2", appliedSize: "816x816", sizeAdjusted: true, width: 816, height: 816, images: 4 });
+    expect(submits.length).toBe(1);
+    // the render made 1536×1024 (the test PNG), so the result says it was not what the card said
+    const res = events.find((e) => e.type === "tool_result") as { content: string };
+    expect(res.content).toContain("not as the card said: 1536×1024, not 816×816");
+  });
+
   test("through the engine: the person's answerer receives the detail on the ask, and the call submits exactly it", async () => {
     const { gw, submits } = gateway();
     const tools = new ToolRegistry();

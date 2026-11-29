@@ -45,7 +45,8 @@ export interface ImageResult {
   data: GeneratedImage[];
   model: string;
   cost: { model_name?: string; provider?: string; images_generated?: number; compute_units: number; input_tokens?: number | null; output_tokens?: number | null };
-  routing?: { requested_model?: string; selected_model?: string } | null;
+  /** For a router tag: the model that made it (`resolved_model`). */
+  routing?: { requested_model?: string; resolved_model?: string; resolved_provider?: string } | null;
   /** Requested against applied size and quality; absent from an older gateway, which then reads as before. */
   size?: AppliedImageParam | null;
   quality?: AppliedImageParam | null;
@@ -71,8 +72,31 @@ export class ImageGatewayError extends Error {
   }
 }
 
+/** A request to resolve: the generation's model, n, size and quality, and the reference images as a count. No prompt and
+ *  no image bytes are ever sent. */
+export interface ImageResolveRequest {
+  model: string;
+  n: number;
+  size: string;
+  quality: string;
+  reference_images: number;
+}
+
+/** The gateway's answer to a resolve (ImageResolveResponse), as the engine reads it. */
+export interface ImageResolution {
+  resolved_model: string;
+  size: AppliedImageParam;
+  quality?: AppliedImageParam;
+  images: number;
+  width: number | null;
+  height: number | null;
+}
+
 export interface ImageGateway {
   submit(req: ImageRequest, opts: { idempotencyKey: string; signal?: AbortSignal }): Promise<ImageSubmit>;
+  /** What a generation would make, without rendering (`POST /v1/images/resolve`), or null when it cannot say in time:
+   *  an older gateway (404), a timeout, a network error, a 5xx, or a refusal the generation would meet too. */
+  resolve?(req: ImageResolveRequest, opts: { timeoutMs: number; signal?: AbortSignal }): Promise<ImageResolution | null>;
   job(id: string, signal?: AbortSignal): Promise<ImageJob>;
   /** A result's presigned URL, at most `maxBytes`, within `timeoutMs`; no credential is sent. */
   download(url: string, opts: { maxBytes: number; timeoutMs: number; signal?: AbortSignal }): Promise<Uint8Array>;
@@ -285,6 +309,21 @@ export function gatewayImages(cfg: ImageGatewayConfig): ImageGateway {
       const body = (await boundedJson(res, ANSWER_BYTES, () => ctl.abort())) as Record<string, unknown>;
       if (Array.isArray(body.data)) return { result: body as unknown as ImageResult };
       return { job: body as unknown as ImageJob };
+    },
+    async resolve(req, opts) {
+      const ctl = linked(opts.signal);
+      const timer = setTimeout(() => ctl.abort(), opts.timeoutMs);
+      try {
+        const res = await f(`${base}/v1/images/resolve`, { method: "POST", headers: headers(), body: JSON.stringify(req), signal: ctl.signal });
+        if (!res.ok) return null;
+        const body = (await boundedJson(res, 64 * 1024, () => ctl.abort())) as Partial<ImageResolution>;
+        const ok = typeof body.resolved_model === "string" && typeof body.images === "number" && body.size !== undefined && typeof body.size?.applied === "string" && typeof body.size.adjusted === "boolean";
+        return ok ? (body as ImageResolution) : null;
+      } catch {
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
     },
     async job(id, signal) {
       const ctl = linked(signal);

@@ -9,6 +9,7 @@ import {
   MEDIA_EXTENSION,
   sniffMedia,
   type DisplayEnvelope,
+  type MediaProbeResult,
   type ImageAskDetail,
 } from "@mlpal/harness-protocol";
 import { probeMedia, readMedia } from "../../display/media";
@@ -65,6 +66,8 @@ export interface GenerateImageDeps {
   /** How long after its request a call whose engine died before the gateway named its job may submit the same request
    *  under the same idempotency key again (the gateway answers with the original job). Default RESUBMIT_WITHIN_MS. */
   resubmitWithinMs?: number;
+  /** The longest the card waits for the gateway's resolve (`ImageGateway.resolve`). Default RESOLVE_TIMEOUT_MS. */
+  resolveTimeoutMs?: number;
   /** A non-secret fingerprint of the user who pays (the host's account id), when the host knows it. A resumed call
    *  never repeats a submit for a different payer: the gateway's idempotency is per user, so it would bill twice. */
   payer?: () => string | undefined;
@@ -77,6 +80,10 @@ export interface GenerateImageDeps {
  * stays well inside that, so a sweeper added there later cannot turn a replay into a second render unnoticed.
  */
 export const RESUBMIT_WITHIN_MS = 24 * 60 * 60 * 1000;
+
+/** How long a person's approval card may wait for the gateway's resolve before it shows without it: 1.5 s. The resolve
+ *  is a catalog lookup with no provider call; this covers a slow round trip, and past it the card is today's. */
+export const RESOLVE_TIMEOUT_MS = 1_500;
 
 /** The threshold when the HOP sets none: 0.02 CU (US$0.20 at 1 CU = US$10), under one image of the dearer per-image
  *  models the gateway lists, so one of those is asked. */
@@ -310,6 +317,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
     if (job.status === "succeeded") return { result: job.result, jobId: job.id };
     if (job.status !== "failed") return refuse("IMAGE_FAILED", `the render ended as ${String((job as { status: unknown }).status)}`);
     const e = job.error;
+    if (e.code === "image_not_returned") return notReturned();
     if (e.code === "provider_error") return refuse("IMAGE_REFUSED", `the image provider refused: ${e.message.slice(0, 300)}`, "say so in plain words and suggest a change to the prompt; do not retry the same prompt");
     if (e.code === "worker_lost") return refuse("IMAGE_FAILED", "the render was lost on the gateway; nothing was billed", "try again once");
     return refuse("IMAGE_FAILED", `the gateway could not make it: ${e.message.slice(0, 300)}`);
@@ -455,6 +463,27 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
     // saving an unsaved render again costs nothing, so it is the mode's
     alwaysAsk: (input) => ((input as Partial<Input> | undefined)?.job ? null : imageAskReason((input ?? {}) as Partial<Input>, deps)),
     askDetail: (input) => imageAskDetail((input ?? {}) as Partial<Input>, deps),
+    // just before a person sees the card: what the gateway says it will make. Any non-answer (an older gateway's 404, a
+    // timeout, a 5xx, a refusal the generation would meet too and report) leaves the card as it was
+    resolveAskDetail: async (input, detail) => {
+      const i = (input ?? {}) as Partial<Input>;
+      if (detail.kind !== "generate_image" || i.job || !deps.images.resolve) return detail;
+      const r = await deps.images.resolve(
+        { model: detail.model, n: detail.count, size: detail.size, quality: detail.quality, reference_images: detail.references.length },
+        { timeoutMs: deps.resolveTimeoutMs ?? RESOLVE_TIMEOUT_MS },
+      );
+      if (!r) return detail;
+      return {
+        ...detail,
+        resolved: {
+          model: r.resolved_model,
+          appliedSize: r.size.applied ?? detail.size,
+          sizeAdjusted: r.size.adjusted,
+          ...(typeof r.width === "number" && typeof r.height === "number" ? { width: r.width, height: r.height } : {}),
+          images: r.images,
+        },
+      };
+    },
     async call(input, ctx) {
       if (input.job) return saveAgain(input.job, input, ctx);
       const prompt = input.prompt!;
@@ -526,13 +555,27 @@ function notSaved(result: ImageResult, jobId: string, written: string[], failure
   );
 }
 
+/** What the render did differently from what the approved card said (its resolve), in plain words, or "". The render's
+ *  model, the saved file's pixels and the number of images are the authority. */
+function notAsCardSaid(shown: ToolContext["askDetail"], model: string, first: MediaProbeResult | undefined, images: number): string {
+  const card = shown?.kind === "generate_image" ? shown.resolved : undefined;
+  if (!card) return "";
+  const px = first && !("code" in first) && first.width && first.height ? { w: first.width, h: first.height } : null;
+  const diffs = [
+    card.model !== model ? `${model}, not ${card.model}` : null,
+    px && card.width && card.height && (px.w !== card.width || px.h !== card.height) ? `${px.w}×${px.h}, not ${card.width}×${card.height}` : null,
+    images !== card.images ? `${images} image${images === 1 ? "" : "s"}, not ${card.images}` : null,
+  ].filter((x): x is string => Boolean(x));
+  return diffs.length ? `; not as the card said: ${diffs.join("; ")}` : "";
+}
+
 /** A size as a person reads it: "256x256" as "256×256"; a preset or ratio as it is. */
 const sizeWords = (s: string) => s.replace(/^(\d+)x(\d+)$/, "$1×$2");
 
 /** The step: what the model reads, and the engine-written image or image_set block. */
 function shown(prompt: string, result: ImageResult, paths: string[], key: string, ctx: ToolContext): ToolResult {
   const cu = result.cost.compute_units;
-  const model = result.routing?.selected_model ?? result.cost.model_name ?? result.model;
+  const model = result.routing?.resolved_model ?? result.cost.model_name ?? result.model;
   const revised = result.data[0]?.revised_prompt ?? undefined;
   const alt = (revised ?? prompt).replace(/\s+/g, " ").slice(0, 300);
   const made_by = { kind: "generated" as const, model: model.slice(0, 120), prompt, ...(revised ? { revised_prompt: revised.slice(0, 4_000) } : {}), compute_units: cu };
@@ -552,7 +595,7 @@ function shown(prompt: string, result: ImageResult, paths: string[], key: string
     const parts = [px, px ? asked : null, "code" in f ? null : humanBytes(f.bytes)].filter((x): x is string => Boolean(x));
     return parts.length ? `${p} (${parts.join(", ")})` : p;
   });
-  const line = `wrote ${sizes.join(", ")}; ${cu} CU`;
+  const line = `wrote ${sizes.join(", ")}; ${cu} CU${notAsCardSaid(ctx.askDetail, model, media.get(paths[0]!), paths.length)}`;
   if (!check.ok) {
     // the files are written; only the block failed its own checks (an image the probe cannot read): say where they are
     return { content: `${line}\n(not shown as a block: ${check.error.code} ${check.error.message})` };
@@ -562,10 +605,17 @@ function shown(prompt: string, result: ImageResult, paths: string[], key: string
   return { content: line, meta: { display: [envelope], displayText: `${line}\n${v.fallback}` } };
 }
 
+/** The gateway's 502 image_not_returned: the model declined (a Gemini answer with no image), nothing was charged, and it
+ *  is never tried again on its own. */
+function notReturned(): ToolResult {
+  return refuse("IMAGE_REFUSED", "the image model returned no image, so nothing was charged", "say so in plain words and suggest a change to the prompt; do not try again on your own");
+}
+
 function submitRefusal(e: unknown): ToolResult {
   if (!(e instanceof ImageGatewayError)) return refuse("IMAGE_FAILED", `the gateway could not be reached: ${(e as Error).message.slice(0, 200)}`);
   if (e.status === 403) return refuse("IMAGE_NOT_PERMITTED", "this workspace's gateway key may not make images", "tell the person images are not enabled for this workspace yet");
   if (e.status === 402 || e.status === 429) return refuse("IMAGE_BUDGET", `the spend cap or the wallet stops it: ${e.message.slice(0, 200)}`, "tell the person; do not retry");
   if (e.status === 409) return refuse("IMAGE_FAILED", "this call's id was already used for a different request", "change nothing and answer in text");
+  if (e.code === "image_not_returned") return notReturned();
   return refuse("IMAGE_FAILED", `the gateway answered ${e.status}: ${e.message.slice(0, 200)}`);
 }

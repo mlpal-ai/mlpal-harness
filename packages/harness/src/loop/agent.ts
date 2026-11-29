@@ -2325,7 +2325,9 @@ export class AgentSession {
     // policy's to decide, so a harmless read never starts asking because a check could not decide.
     const callReadOnly =
       tool !== undefined && ((tool.isCallReadOnly?.(input) ?? tool.readOnly) || (tu.name === "Bash" && typeof input.command === "string" && isReadOnlyShell(input.command)));
-    const { decision, via } = approved ? await this.resolveDecided(permReq, approved.decision) : await this.resolve(permReq, at, callReadOnly ? undefined : undecided);
+    // the card's detail refined (GenerateImage asks the gateway what it will make) only when a person is asked
+    const refine = tool?.resolveAskDetail ? (d: ToolAskDetail) => tool.resolveAskDetail!(input, d) : undefined;
+    const { decision, via, shown: shownDetail } = approved ? await this.resolveDecided(permReq, approved.decision) : await this.resolve(permReq, at, callReadOnly ? undefined : undecided, refine);
     const toolStartMs = Date.now();
 
     let raw: string | ToolResultBlocks;
@@ -2356,6 +2358,7 @@ export class AgentSession {
           toolUseId: tu.id,
           emit: (e) => this.emitSide(e),
           ...this.callRecords(tu),
+          ...(shownDetail ? { askDetail: shownDetail } : {}),
         }),
         cfg.signal,
       );
@@ -2414,7 +2417,7 @@ export class AgentSession {
 
   /** Resolve the permission decision. Denials and parks are observed here; an ALLOW is observed by
    *  the caller after the tool ran, so a tool-boundary refusal can turn it into the effective deny. */
-  private async resolve(req: PermissionRequest, call: CallAt, undecided?: UndecidedCheck): Promise<{ decision: Decision; via: DecisionVia }> {
+  private async resolve(req: PermissionRequest, call: CallAt, undecided?: UndecidedCheck, refine?: (d: ToolAskDetail) => Promise<ToolAskDetail>): Promise<{ decision: Decision; via: DecisionVia; shown?: ToolAskDetail }> {
     const d = withUndecided(await this.cfg.canUseTool(req), undecided);
     if (d.behavior !== "ask") return { decision: d.behavior === "allow" ? d : this.observed(req, d, "policy"), via: "policy" };
     // The turn was cancelled while the check ran (it stops with the session): nobody is asked about a cancelled turn.
@@ -2436,7 +2439,10 @@ export class AgentSession {
       // null = "no answer from this answerer" (a policy file with no matching rule): fall through
       // to the headless handling below, exactly as if no answerer were installed.
       const spend = this.askSpend;
-      const answered = await this.cfg.onAsk(req, {
+      // what the person is shown: the tool's detail, refined just before the card (a failed refinement shows it as is)
+      const askDetail = req.askDetail && refine ? await refine(req.askDetail).catch(() => req.askDetail) : req.askDetail;
+      const asked = askDetail && askDetail !== req.askDetail ? { ...req, askDetail } : req;
+      const answered = await this.cfg.onAsk(asked, {
         reason: d.reason,
         safetyReason: d.safetyReason,
         toolUseId: call.toolUseId,
@@ -2445,10 +2451,10 @@ export class AgentSession {
         ...(spend ? { spend } : {}),
         ...(undecided ? { noVerdict: undecided.noVerdict } : {}),
         ...(req.alwaysAsk ? { alwaysAsk: req.alwaysAsk } : {}),
-        ...(req.askDetail ? { askDetail: req.askDetail } : {}),
+        ...(askDetail ? { askDetail } : {}),
       });
       if (answered) {
-        return { decision: answered.behavior === "allow" ? answered : this.observed(req, answered, "interactive"), via: "interactive" };
+        return { decision: answered.behavior === "allow" ? answered : this.observed(req, answered, "interactive"), via: "interactive", ...(askDetail ? { shown: askDetail } : {}) };
       }
     }
     // A §10 safety edge with no interactive answerer (with `every_ask`, any ask): park the whole run
