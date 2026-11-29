@@ -5,27 +5,37 @@
 ### engine-media: a generated image states the size really made (2026-11-29)
 
 - `ImageResult` reads the gateway's optional `size` and `quality` (`AppliedImageParam {requested, applied,
-  adjusted}`, mlpal-assistants-service 2a4e060) and each image's optional `width` and `height`.
+  adjusted}`) and each image's optional `width` and `height`.
 - GenerateImage's step line gives the real pixels and, when the gateway adjusted the size, the asked size beside
   them: "media/…/fox-1.png (816×816, asked 256×256, 3.1 KB)".
 - The saved file's own header is the source of truth. The gateway's width and height stand in only when the file
   cannot be read.
 - An older gateway that sends none of these fields reads exactly as before.
-- The approval card asks the gateway first (`POST /v1/images/resolve`, gateway branch feat/image-resolve):
-  - `ImageGateway.resolve` sends the model, n, size, quality and a count of reference images; never the prompt
-    or any image bytes.
-  - `Tool.resolveAskDetail` runs only when a person is asked, with a 1.5 s limit (`RESOLVE_TIMEOUT_MS`).
-  - The answer goes on the card as `askDetail.resolved: ImageAskResolution {model, appliedSize, sizeAdjusted,
-    width?, height?, images}` (protocol 0.28.0, optional).
+- The approval card can carry what the gateway says the request will make (its image resolve route,
+  `POST /v1/images/resolve`):
+  - `ImageGateway.resolve` sends only the model, n, size, quality and a count of reference images; never the
+    prompt, image bytes or paths.
+  - The answer is checked in range: a model tag of 1-120 characters, 1 to n images, positive integer pixels.
+    Anything else counts as no resolve. An applied size of null keeps the model and image count, with the size as
+    asked.
+  - The host pulls the refined detail (`AskContext.resolveAskDetail`) only when it is about to show a person the
+    card. A judge or a policy answerer never pulls it, so its decision makes no resolve and no wait.
+  - The resolve has a 1.5 s limit (`RESOLVE_TIMEOUT_MS`) and stops with the turn.
+  - The answer is carried as `askDetail.resolved: ImageAskResolution {model, appliedSize, sizeAdjusted, width?,
+    height?, images}` (protocol 0.28.0, optional).
   - A 404 (an older gateway), a timeout, a network error, a 5xx, a 403 or a 400 leave the card as it was. The
     generation then reports any refusal itself, as today.
-- The approved detail reaches the call (`ToolContext.askDetail`). When the render's model, pixels or image count
-  differ from the card, the step line adds "not as the card said: …".
+- The detail a person was shown reaches the call (`ToolContext.askDetail`). When the render's model, pixels or image
+  count differ from it, the step line adds "not as the card said: …".
+- Where no card was shown, the result states asked against made in plain words ("asked 256×256") and never
+  mentions a card.
 - The model named in the result is the render's `routing.resolved_model`; it was read from a field the gateway
   never sends.
 - A 502 `image_not_returned`, and a job that fails with that code, is `IMAGE_REFUSED`: the model returned no image,
   nothing was charged, and it is not tried again on its own. An older gateway's 200 with no image keeps
   `IMAGE_NOT_SAVED`.
+- For yodex: before sending `permission_request` for a call it shows a person, await `ask.resolveAskDetail?.()` and
+  send its result as `askDetail`. Until then the card is today's.
 
 ### Protocol 0.28.0: media kinds, the arc mark, hop_home and tools_admin in one line (additive, 2026-11-28)
 
