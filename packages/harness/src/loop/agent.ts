@@ -2409,7 +2409,7 @@ export class AgentSession {
 
   /** D-48: the person's answer to this exact call stands in for its ask, never for a policy denial: a rule that denies
    *  the call now (tightened since the park) still wins. */
-  private async resolveDecided(req: PermissionRequest, decided: Decision): Promise<{ decision: Decision; via: DecisionVia }> {
+  private async resolveDecided(req: PermissionRequest, decided: Decision): Promise<{ decision: Decision; via: DecisionVia; shown?: ToolAskDetail }> {
     const d = await this.cfg.canUseTool(req);
     if (d.behavior === "deny") return { decision: this.observed(req, d, "policy"), via: "policy" };
     return { decision: decided.behavior === "deny" ? this.observed(req, decided, "interactive") : decided, via: "interactive" };
