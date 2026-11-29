@@ -243,7 +243,7 @@ describe("the approval card resolves the request first (POST /v1/images/resolve)
     expect([d2.resolved?.model, "estimateCu" in d2]).toEqual(["gpt-image-2.6-sunburst", false]);
   });
 
-  test("the reasons follow the refined card: a price drops no_estimate, the loss of one adds it", async () => {
+  test("the reasons follow the refined card's estimate: a price drops no_estimate, the loss of one adds it and takes over_threshold with it", async () => {
     const prices = new Map([["gpt-image-2", { rateUnit: "per_image", inputCuRate: 0.04, outputCuRate: 0.04 }]]);
     const tokenPriced = { ...IMAGE_MODEL, tag: "gpt-image-2.6-sunburst" };
     // "mlpal" with one unpriced router model: the drafted card has no estimate, so it is asked for no_estimate
@@ -253,12 +253,14 @@ describe("the approval card resolves the request first (POST /v1/images/resolve)
     const priced = (await routed.resolveAskDetail!({ prompt: "x" }, drafted)) as ImageAskDetail;
     // the resolved price (0.04) is over the default 0.02 limit, so over_threshold replaces no_estimate (review 4)
     expect([priced.estimateCu, priced.reasons]).toEqual([0.04, ["over_threshold"]]);
-    // a priced model the resolve routes to an unpriced one: the estimate goes, and no_estimate joins the reasons
+    // a priced model the resolve routes to an unpriced one: the estimate goes, so over_threshold cannot be stated and
+    // no_estimate takes its place; the call is still asked (its ask was decided from the request, before the card)
     const named = createGenerateImageTool({ images: new FakeGateway({ resolve: () => resolution({ resolved_model: "gpt-image-2.6-sunburst" }) }), models: () => [IMAGE_MODEL, tokenPriced], prices: () => prices, now, askOverCu: 0.01 });
     const before = named.askDetail!({ prompt: "x", model: "gpt-image-2" }) as ImageAskDetail;
     expect([before.estimateCu, before.reasons]).toEqual([0.04, ["over_threshold"]]);
     const after = (await named.resolveAskDetail!({ prompt: "x", model: "gpt-image-2" }, before)) as ImageAskDetail;
-    expect(["estimateCu" in after, after.reasons]).toEqual([false, ["over_threshold", "no_estimate"]]);
+    expect(["estimateCu" in after, after.reasons]).toEqual([false, ["no_estimate"]]);
+    expect(named.alwaysAsk!({ prompt: "x", model: "gpt-image-2" })).not.toBeNull();
   });
 
   test("one 'image resolve' event per request, for every outcome, with fixed fields and nothing from the request", async () => {
