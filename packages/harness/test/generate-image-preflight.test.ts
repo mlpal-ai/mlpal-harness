@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { EngineEvent, ImageAskDetail } from "@mlpal/harness-protocol";
 import { GatewayError, type ModelClient, type ModelRequest, type ModelResult } from "../src/gateway/client";
-import type { ImageGateway, ImageRequest, ImageResolveOutcome } from "../src/gateway/images";
+import { validEstimate, validResolution, type ImageGateway, type ImageRequest, type ImageResolution, type ImageResolveOutcome } from "../src/gateway/images";
 import { AgentSession, heldCall, type AskContext } from "../src/loop/agent";
 import { effectiveEntries } from "../src/loop/messages";
 import { createPolicy } from "../src/permission/engine";
@@ -32,9 +32,9 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 function gateway(resolve?: (req: unknown) => ImageResolveOutcome) {
-  const state = { submits: 0, resolves: 0 };
+  const state = { submits: 0, resolves: 0, models: [] as string[] };
   const gw: ImageGateway = {
-    submit: async (req: ImageRequest) => (state.submits++, { result: { data: Array.from({ length: req.n }, (_, i) => ({ url: presignedUrl("job-pre", i) })), model: req.model, cost: { compute_units: 0.01 } } }),
+    submit: async (req: ImageRequest) => (state.submits++, state.models.push(req.model), { result: { data: Array.from({ length: req.n }, (_, i) => ({ url: presignedUrl("job-pre", i) })), model: req.model, cost: { compute_units: 0.01 } } }),
     job: async () => {
       throw new Error("no job");
     },
@@ -143,5 +143,51 @@ describe("the image ask by cost", () => {
     for await (const e of make([done]).approve({ decision: "allow", parkId })) events.push(e);
     expect(preflights).toBe(1);
     expect((events.find((e) => e.type === "tool_result") as { content: string }).content).toMatch(/^wrote media\//);
+  });
+});
+
+describe("the gateway's estimate decides the ask (cu shown, cu_max against the threshold), and pins the render model", () => {
+  const sunburst = (estimate: unknown, extra: Record<string, unknown> = {}): ImageResolveOutcome => {
+    const r = validResolution({ resolved_model: "gpt-image-2.6-sunburst", size: { requested: "1024x1024", applied: "1024x1024", adjusted: false }, images: 1, width: 1024, height: 1024, estimate, ...extra }, 1);
+    return { outcome: "ok", status: 200, ms: 1, resolution: r as ImageResolution };
+  };
+  const est = (o: Record<string, unknown> = {}) => ({ cu: 0.002157, cu_max: 0.010189, per_image_cu: 0.002157, basis: "measured_output_tokens", output_tokens_per_image: 719, ...o });
+
+  test("under the threshold by cu_max: no card; the render is pinned to the resolved model; the line states the estimate", async () => {
+    const { gw, state } = gateway(() => sunburst(est()));
+    const r = await run(tool(gw, { estimate: () => null }), { prompt: "a fox" });
+    expect([r.asks.length, state.resolves, state.models]).toEqual([0, 1, ["gpt-image-2.6-sunburst"]]);
+    expect(r.result.split("\n")[0]).toBe(`wrote media/2026-11-29/a-fox-1.png (1536×1024, ${PNG.length} B); 0.01 CU (estimated 0.002157 CU)`);
+  });
+
+  test("over by cu_max only (cu under): asked, with cu on the card and cu_max in the reason", async () => {
+    const { gw, state } = gateway(() => sunburst(est({ cu: 0.01, per_image_cu: 0.01, cu_max: 0.03 })));
+    let shown: ImageAskDetail | undefined;
+    const r = await run(tool(gw, { estimate: () => null }), { prompt: "a fox" }, async (ask) => void (shown = (await ask.resolveAskDetail!()) as ImageAskDetail));
+    expect([r.asks.length, r.asks[0]?.alwaysAsk, shown?.estimateCu, shown?.reasons, state.resolves]).toEqual([1, "GenerateImage: up to 0.03 CU (over 0.02), estimated 0.01 CU", 0.01, ["over_threshold"], 1]);
+    // approved after a card: still rendered with the model the estimate holds for
+    expect(state.models).toEqual(["gpt-image-2.6-sunburst"]);
+  });
+
+  test("an estimate of null, with the gateway's reason: asked, saying why; nothing is pinned", async () => {
+    const { gw, state } = gateway(() => sunburst(null, { estimate_unavailable: "an edit has no measured cost" }));
+    const r = await run(tool(gw, { estimate: () => null }), { prompt: "a fox" });
+    expect([r.asks.length, r.asks[0]?.alwaysAsk, state.models]).toEqual([1, "GenerateImage: the cost of gpt-image-2.6-sunburst is known only after the render (an edit has no measured cost)", ["mlpal"]]);
+  });
+
+  test("a malformed estimate is no estimate: negative, cu_max under cu, not a number, an unknown basis, a bad token count", async () => {
+    for (const bad of [est({ cu: -1 }), est({ cu_max: 0.001 }), est({ cu: "0.002" }), est({ basis: "guess" }), est({ output_tokens_per_image: 7.5 }), est({ per_image_cu: Number.POSITIVE_INFINITY }), "0.002", 5])
+      expect(validEstimate(bad)).toBeNull();
+    expect(validEstimate(est())).not.toBeNull();
+    expect(validEstimate(est({ basis: "per_image_price", output_tokens_per_image: null }))).not.toBeNull();
+    const { gw, state } = gateway(() => sunburst(est({ cu_max: 0.0001 })));
+    const r = await run(tool(gw, { estimate: () => null }), { prompt: "a fox" });
+    expect([r.asks.length, r.asks[0]?.alwaysAsk, state.models]).toEqual([1, expect.stringContaining("known only after the render"), ["mlpal"]]);
+  });
+
+  test("a gateway without the field keeps today's behaviour: nothing is pinned", async () => {
+    const { gw, state } = gateway(() => sunburst(undefined));
+    const r = await run(tool(gw, { estimate: () => null }), { prompt: "a fox" });
+    expect([r.asks.length, state.models]).toEqual([1, ["mlpal"]]);
   });
 });

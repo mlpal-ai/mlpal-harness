@@ -236,7 +236,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
   /** The card's detail with what the gateway says it will make (`asked`: a request was made, whatever its outcome). Any
    *  non-answer (an older gateway's 404, a timeout, a 5xx, a refusal the generation would meet too and report) leaves
    *  the detail as it was. */
-  async function refineDetail(i: Partial<Input>, detail: ToolAskDetail, signal?: AbortSignal): Promise<{ detail: ToolAskDetail; asked: boolean }> {
+  async function refineDetail(i: Partial<Input>, detail: ToolAskDetail, signal?: AbortSignal): Promise<{ detail: ToolAskDetail; asked: boolean; decide?: number | null; estimate?: { model: string; cu: number }; unavailable?: string }> {
     if (detail.kind !== "generate_image" || i.job || !deps.images.resolve) return { detail, asked: false };
     const o = await deps.images.resolve(
       { model: detail.model, n: detail.count, size: detail.size, quality: detail.quality, reference_images: detail.references.length },
@@ -245,18 +245,25 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
     reportResolve(o, detail.routed);
     if (o.outcome !== "ok") return { detail, asked: true };
     const r = o.resolution;
-    // the price follows what will be made: the resolved model, the applied size and the images that come back; a
-    // resolved model the engine cannot price drops the estimate rather than show the asked one beside it
-    const price = (deps.estimate ?? estimateFromPrices(deps.prices?.() ?? new Map(), deps.models?.() ?? []))({ model: r.resolved_model, n: r.images, quality: detail.quality, size: r.size.applied ?? detail.size, references: detail.references.length });
+    // the price follows what will be made. The gateway's estimate, when it sends the field, is the authority: `cu` is
+    // shown and `cu_max` is what the threshold is compared against; null (or a malformed one) is no estimate. A gateway
+    // without the field: the resolved model's local price, as before, or none
+    const ge = r.estimate;
+    const local = () => (deps.estimate ?? estimateFromPrices(deps.prices?.() ?? new Map(), deps.models?.() ?? []))({ model: r.resolved_model, n: r.images, quality: detail.quality, size: r.size.applied ?? detail.size, references: detail.references.length });
+    const price = ge === undefined ? local() : ge === null ? null : ge.cu;
+    const decide = ge === undefined ? price : ge === null ? null : ge.cu_max;
     const { estimateCu: _asked, ...rest } = detail;
-    // the reasons describe the card a person sees: the price ones are recomputed from the price it shows
+    // the reasons describe the card a person sees: the price ones are recomputed from the price it is decided on
     const limit = deps.askOverCu ?? IMAGE_ASK_OVER_CU;
     const reasons = [
       ...detail.reasons.filter((x) => x !== "no_estimate" && x !== "over_threshold"),
-      ...(price === null ? (["no_estimate"] as const) : price > limit ? (["over_threshold"] as const) : []),
+      ...(price === null || decide === null ? (["no_estimate"] as const) : decide > limit ? (["over_threshold"] as const) : []),
     ];
     return {
       asked: true,
+      decide,
+      ...(ge ? { estimate: { model: r.resolved_model, cu: ge.cu } } : {}),
+      ...(ge === null && r.estimate_unavailable ? { unavailable: r.estimate_unavailable } : {}),
       detail: {
         ...rest,
         reasons,
@@ -548,16 +555,26 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
       if (i.job) return { alwaysAsk: null, askDetail: null };
       const local = imageAskDetail(i, deps)!;
       if (local.estimateCu !== undefined) return { alwaysAsk: imageAskReason(i, deps), askDetail: local };
-      const { detail, asked } = await refineDetail(i, local, signal);
+      const { detail, asked, decide, estimate, unavailable } = await refineDetail(i, local, signal);
       const d = detail as ImageAskDetail;
-      const why = reasonWords(d.reasons, { n: d.count, model: d.resolved?.model ?? d.model }, d.estimateCu ?? null, deps.askOverCu ?? IMAGE_ASK_OVER_CU);
-      return { alwaysAsk: why, askDetail: d, refined: asked };
+      const limit = deps.askOverCu ?? IMAGE_ASK_OVER_CU;
+      const model = d.resolved?.model ?? d.model;
+      const why = d.reasons.includes("no_estimate")
+        ? `GenerateImage: the cost of ${model} is known only after the render${unavailable ? ` (${unavailable})` : ""}`
+        : d.reasons.includes("over_threshold")
+          ? `GenerateImage: up to ${decide} CU (over ${limit}), estimated ${d.estimateCu} CU`
+          : null;
+      // decided on the gateway's number, which holds for its resolved model only: the render is pinned to that model
+      return { alwaysAsk: why, askDetail: d, refined: asked, ...(estimate ? { carry: { model: estimate.model, estimateCu: estimate.cu } } : {}) };
     },
     async call(input, ctx) {
       if (input.job) return saveAgain(input.job, input, ctx);
       const prompt = input.prompt!;
-      const model = input.model ?? "mlpal";
-      if (model !== "mlpal" && !deps.models().some((m) => m.tag === model && m.capabilities.operation === "image_generation")) {
+      // a call decided on the gateway's estimate renders the model that estimate holds for (a router tag cannot pick
+      // another between the decision and the render); the gateway named it, so it is not checked against the listing
+      const pinned = typeof ctx.preflight?.model === "string" ? ctx.preflight.model : undefined;
+      const model = pinned ?? input.model ?? "mlpal";
+      if (!pinned && model !== "mlpal" && !deps.models().some((m) => m.tag === model && m.capabilities.operation === "image_generation")) {
         const names = deps.models().filter((m) => m.capabilities.operation === "image_generation").map((m) => m.tag);
         return refuse("IMAGE_FAILED", `"${model}" is not an image model this gateway serves`, names.length ? `image models: mlpal, ${names.join(", ")}` : 'use "mlpal"');
       }
@@ -583,7 +600,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
         references: refs.map((r) => ({ path: r.path, sha256: r.sha256 })),
         ...(deps.payer?.() !== undefined ? { payer: deps.payer!() } : {}),
       });
-      const rendered = await render(prompt, input, refs, key, async (jobId) => ctx.journal?.append({ phase: "job", jobId }), ctx.signal);
+      const rendered = await render(prompt, pinned ? { ...input, model: pinned } : input, refs, key, async (jobId) => ctx.journal?.append({ phase: "job", jobId }), ctx.signal);
       if (!("result" in rendered)) return rendered;
       return finish(rendered, { prompt, stem, key, charge: true }, ctx);
     },
@@ -664,7 +681,9 @@ function shown(prompt: string, result: ImageResult, paths: string[], key: string
     const parts = [px, px ? asked : null, "code" in f ? null : humanBytes(f.bytes)].filter((x): x is string => Boolean(x));
     return parts.length ? `${p} (${parts.join(", ")})` : p;
   });
-  const line = `wrote ${sizes.join(", ")}; ${cu} CU${notAsCardSaid(ctx.askDetail, model, media.get(paths[0]!), paths.length)}`;
+  // with no card, the estimate it was decided on is stated beside the charge
+  const estimated = !ctx.askDetail && typeof ctx.preflight?.estimateCu === "number" ? ` (estimated ${ctx.preflight.estimateCu} CU)` : "";
+  const line = `wrote ${sizes.join(", ")}; ${cu} CU${estimated}${notAsCardSaid(ctx.askDetail, model, media.get(paths[0]!), paths.length)}`;
   if (!check.ok) {
     // the files are written; only the block failed its own checks (an image the probe cannot read): say where they are
     return { content: `${line}\n(not shown as a block: ${check.error.code} ${check.error.message})` };

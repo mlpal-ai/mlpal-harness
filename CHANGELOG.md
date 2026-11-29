@@ -15,7 +15,16 @@
   - It is skipped for a call the person already approved, and a re-save by job looks nothing up. A failed
     preflight falls back to the synchronous answer, which asks whenever the cost is unknown.
 - An image that runs with no card states its size and charge on the step line, as before.
-- The gateway's own `estimate` field is not read yet.
+- The gateway's resolve `estimate` (`{cu, cu_max, per_image_cu, basis, output_tokens_per_image}`, or null with
+  `estimate_unavailable`):
+  - It is parsed strictly. A negative or non-finite number, `cu_max` under `cu`, an unknown basis or a bad token
+    count is no estimate.
+  - The threshold is compared against `cu_max`; `cu` is shown on the card and, with no card, beside the charge on
+    the step line ("0.01 CU (estimated 0.002157 CU)").
+  - Null, or malformed, asks, with the gateway's reason in the ask.
+  - A call decided on it renders the model it holds for (`resolved_model`), so a router tag cannot pick another
+    model in between.
+  - A gateway that does not send the field keeps the earlier behaviour: the resolved model's local price, or none.
 
 ### engine-media: a generated image states the size really made (2026-11-29)
 

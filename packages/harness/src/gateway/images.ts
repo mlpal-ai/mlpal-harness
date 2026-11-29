@@ -83,7 +83,21 @@ export interface ImageResolveRequest {
 }
 
 /** The gateway's answer to a resolve (ImageResolveResponse), as the engine reads it. */
+/** The gateway's expected charge for a resolved request. `cu` is what the images bill; `cu_max` adds the most any
+ *  prompt can (the figure a threshold is compared against). It holds for `resolved_model` only. */
+export interface ImageResolveEstimate {
+  cu: number;
+  cu_max: number;
+  per_image_cu: number;
+  basis: "measured_output_tokens" | "per_image_price";
+  output_tokens_per_image: number | null;
+}
+
 export interface ImageResolution {
+  /** Absent: a gateway without the field. Null: no number (an edit, "auto", an unmeasured size or model; see
+   *  `estimate_unavailable`), or one that failed its checks, which counts the same. */
+  estimate?: ImageResolveEstimate | null;
+  estimate_unavailable?: string | null;
   resolved_model: string;
   /** `applied` null: the model has no such setting, and the size stays as asked. */
   size: AppliedImageParam;
@@ -106,7 +120,26 @@ export function validResolution(body: unknown, n: number): ImageResolution | nul
     Number.isInteger(b.images) && (b.images as number) >= 1 && (b.images as number) <= n &&
     typeof size === "object" && size !== null && (typeof size.applied === "string" || size.applied === null) && typeof size.adjusted === "boolean" &&
     pixel(b.width) && pixel(b.height) && (b.width == null) === (b.height == null);
-  return ok ? (b as unknown as ImageResolution) : null;
+  if (!ok) return null;
+  const r = { ...b } as unknown as ImageResolution;
+  if (b.estimate !== undefined) r.estimate = validEstimate(b.estimate);
+  else delete r.estimate;
+  if (b.estimate_unavailable !== undefined) r.estimate_unavailable = typeof b.estimate_unavailable === "string" ? b.estimate_unavailable.slice(0, 200) : null;
+  return r;
+}
+
+/** An estimate the engine may act on: finite, not negative, `cu_max` at least `cu`, a known basis, and a positive
+ *  whole token count or null. Anything else is no estimate (null): the call is asked. */
+export function validEstimate(x: unknown): ImageResolveEstimate | null {
+  if (typeof x !== "object" || x === null) return null;
+  const e = x as Record<string, unknown>;
+  const cu = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  const tokens = e.output_tokens_per_image;
+  const ok =
+    cu(e.cu) && cu(e.cu_max) && cu(e.per_image_cu) && e.cu_max >= e.cu &&
+    (e.basis === "measured_output_tokens" || e.basis === "per_image_price") &&
+    (tokens === null || (Number.isInteger(tokens) && (tokens as number) > 0));
+  return ok ? { cu: e.cu as number, cu_max: e.cu_max as number, per_image_cu: e.per_image_cu as number, basis: e.basis as ImageResolveEstimate["basis"], output_tokens_per_image: tokens as number | null } : null;
 }
 
 /** One resolve attempt, as the tool logs it: a small fixed outcome, the HTTP status when there was one, the time taken.

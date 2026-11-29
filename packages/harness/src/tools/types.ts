@@ -35,6 +35,8 @@ export interface ToolContext {
   spend?: (usage: Usage, opts?: { once?: string }) => Promise<void>;
   /** This call's durable journal: what a tool with an outside effect must find again if its engine dies mid-call. */
   journal?: ToolJournal;
+  /** What the tool's own preflight decided this call on (`Tool.preflight`'s `carry`), handed back to its call. */
+  preflight?: Record<string, unknown>;
   /** What a person was shown and approved for this call (`Tool.askDetail`, refined), only when the host showed them
    *  the card (AskContext.resolveAskDetail); absent for a judge's decision, a policy's, or no ask. */
   askDetail?: ToolAskDetail;
@@ -192,7 +194,7 @@ export interface Tool<I = unknown> {
   /** Per-CALL, before the permission check, when deciding whether to ask needs a lookup (GenerateImage: what the
    *  gateway will charge): the always-ask reason and the card's detail, in place of `alwaysAsk` and `askDetail`.
    *  `refined`: the detail already holds the lookup, so the card reuses it. Never run for a call already approved. */
-  preflight?(input: unknown, signal?: AbortSignal): Promise<{ alwaysAsk: string | null; askDetail: ToolAskDetail | null; refined?: boolean }>;
+  preflight?(input: unknown, signal?: AbortSignal): Promise<{ alwaysAsk: string | null; askDetail: ToolAskDetail | null; refined?: boolean; carry?: Record<string, unknown> }>;
   /** The detail refined just before a person sees it (GenerateImage asks the gateway what the request will make). Called
    *  only when the host shows a person the card (AskContext.resolveAskDetail), never for a judge; it never decides
    *  anything, a failure shows the detail as it was, and `signal` (the turn's stop) cuts it short. */
@@ -264,7 +266,7 @@ export function defineTool<I>(def: {
   recover?: (input: I, ctx: ToolContext) => Promise<ToolResult>;
   askDetail?: (input: unknown) => ToolAskDetail | null;
   resolveAskDetail?: (input: unknown, detail: ToolAskDetail, signal?: AbortSignal) => Promise<ToolAskDetail>;
-  preflight?: (input: unknown, signal?: AbortSignal) => Promise<{ alwaysAsk: string | null; askDetail: ToolAskDetail | null; refined?: boolean }>;
+  preflight?: (input: unknown, signal?: AbortSignal) => Promise<{ alwaysAsk: string | null; askDetail: ToolAskDetail | null; refined?: boolean; carry?: Record<string, unknown> }>;
 }): Tool<I> {
   const js = zodToJsonSchema(def.schema, { $refStrategy: "none" }) as Record<string, unknown>;
   // A schema that is no plain object (a union) says nothing about its keys here, and zod is its contract at the call.

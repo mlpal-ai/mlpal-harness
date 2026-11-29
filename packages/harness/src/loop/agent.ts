@@ -2369,6 +2369,7 @@ export class AgentSession {
           emit: (e) => this.emitSide(e),
           ...this.callRecords(tu),
           ...(shownDetail ? { askDetail: shownDetail } : {}),
+          ...(pre?.carry ? { preflight: pre.carry } : {}),
         }),
         cfg.signal,
       );
