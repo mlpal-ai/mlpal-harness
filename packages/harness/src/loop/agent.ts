@@ -333,6 +333,10 @@ export interface AskContext {
   alwaysAsk?: string;
   /** The tool's own statement of what the call will do (`Tool.askDetail`), for the approval card. */
   askDetail?: ToolAskDetail;
+  /** For the host to call just before it shows a PERSON the card, and never for a judge or a policy answerer: the
+   *  detail refined (GenerateImage asks the gateway what it will make, within its limit), which is then what the
+   *  person approves and what the call is told it was shown. Not called: no refinement, the card is `askDetail`. */
+  resolveAskDetail?: () => Promise<ToolAskDetail>;
 }
 
 /** An ask only the person may answer, one action at a time: a §10 safety edge, a call a policy hook got no verdict
@@ -2325,8 +2329,8 @@ export class AgentSession {
     // policy's to decide, so a harmless read never starts asking because a check could not decide.
     const callReadOnly =
       tool !== undefined && ((tool.isCallReadOnly?.(input) ?? tool.readOnly) || (tu.name === "Bash" && typeof input.command === "string" && isReadOnlyShell(input.command)));
-    // the card's detail refined (GenerateImage asks the gateway what it will make) only when a person is asked
-    const refine = tool?.resolveAskDetail ? (d: ToolAskDetail) => tool.resolveAskDetail!(input, d) : undefined;
+    // the card's detail refined (GenerateImage asks the gateway what it will make) only when the host shows it to a person
+    const refine = tool?.resolveAskDetail ? (d: ToolAskDetail) => tool.resolveAskDetail!(input, d, cfg.signal) : undefined;
     const { decision, via, shown: shownDetail } = approved ? await this.resolveDecided(permReq, approved.decision) : await this.resolve(permReq, at, callReadOnly ? undefined : undecided, refine);
     const toolStartMs = Date.now();
 
@@ -2439,10 +2443,12 @@ export class AgentSession {
       // null = "no answer from this answerer" (a policy file with no matching rule): fall through
       // to the headless handling below, exactly as if no answerer were installed.
       const spend = this.askSpend;
-      // what the person is shown: the tool's detail, refined just before the card (a failed refinement shows it as is)
-      const askDetail = req.askDetail && refine ? await refine(req.askDetail).catch(() => req.askDetail) : req.askDetail;
-      const asked = askDetail && askDetail !== req.askDetail ? { ...req, askDetail } : req;
-      const answered = await this.cfg.onAsk(asked, {
+      // the host pulls the refined detail when it shows a person the card; a judge never does, so it costs nothing and
+      // no result speaks of a card nobody saw (a failed refinement shows the detail as it was)
+      const base = req.askDetail;
+      let shown: ToolAskDetail | undefined;
+      const pull = base && refine ? async (): Promise<ToolAskDetail> => (shown ??= await refine(base).catch(() => base)) : undefined;
+      const answered = await this.cfg.onAsk(req, {
         reason: d.reason,
         safetyReason: d.safetyReason,
         toolUseId: call.toolUseId,
@@ -2451,10 +2457,11 @@ export class AgentSession {
         ...(spend ? { spend } : {}),
         ...(undecided ? { noVerdict: undecided.noVerdict } : {}),
         ...(req.alwaysAsk ? { alwaysAsk: req.alwaysAsk } : {}),
-        ...(askDetail ? { askDetail } : {}),
+        ...(base ? { askDetail: base } : {}),
+        ...(pull ? { resolveAskDetail: pull } : {}),
       });
       if (answered) {
-        return { decision: answered.behavior === "allow" ? answered : this.observed(req, answered, "interactive"), via: "interactive", ...(askDetail ? { shown: askDetail } : {}) };
+        return { decision: answered.behavior === "allow" ? answered : this.observed(req, answered, "interactive"), via: "interactive", ...(shown ? { shown } : {}) };
       }
     }
     // A §10 safety edge with no interactive answerer (with `every_ask`, any ask): park the whole run

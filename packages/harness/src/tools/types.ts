@@ -35,7 +35,8 @@ export interface ToolContext {
   spend?: (usage: Usage, opts?: { once?: string }) => Promise<void>;
   /** This call's durable journal: what a tool with an outside effect must find again if its engine dies mid-call. */
   journal?: ToolJournal;
-  /** What the person was shown and approved for this call (`Tool.askDetail`, refined), when they were asked. */
+  /** What a person was shown and approved for this call (`Tool.askDetail`, refined), only when the host showed them
+   *  the card (AskContext.resolveAskDetail); absent for a judge's decision, a policy's, or no ask. */
   askDetail?: ToolAskDetail;
 }
 
@@ -189,8 +190,9 @@ export interface Tool<I = unknown> {
    *  destination, estimate, and why it asks), or null. Carried on the ask; it never decides anything. */
   askDetail?(input: unknown): ToolAskDetail | null;
   /** The detail refined just before a person sees it (GenerateImage asks the gateway what the request will make). Called
-   *  only when the call goes to a person; it never decides anything, and a failure shows the detail as it was. */
-  resolveAskDetail?(input: unknown, detail: ToolAskDetail): Promise<ToolAskDetail>;
+   *  only when the host shows a person the card (AskContext.resolveAskDetail), never for a judge; it never decides
+   *  anything, a failure shows the detail as it was, and `signal` (the turn's stop) cuts it short. */
+  resolveAskDetail?(input: unknown, detail: ToolAskDetail, signal?: AbortSignal): Promise<ToolAskDetail>;
   /** The input keys this tool declares. A key outside it may never reach the tool, so a rule that reads arguments
    *  cannot judge that call. Absent: any key. */
   declaredArgs?: ReadonlySet<string>;
@@ -257,7 +259,7 @@ export function defineTool<I>(def: {
   call: (input: I, ctx: ToolContext) => Promise<ToolResult>;
   recover?: (input: I, ctx: ToolContext) => Promise<ToolResult>;
   askDetail?: (input: unknown) => ToolAskDetail | null;
-  resolveAskDetail?: (input: unknown, detail: ToolAskDetail) => Promise<ToolAskDetail>;
+  resolveAskDetail?: (input: unknown, detail: ToolAskDetail, signal?: AbortSignal) => Promise<ToolAskDetail>;
 }): Tool<I> {
   const js = zodToJsonSchema(def.schema, { $refStrategy: "none" }) as Record<string, unknown>;
   // A schema that is no plain object (a union) says nothing about its keys here, and zod is its contract at the call.
