@@ -2446,8 +2446,10 @@ export class AgentSession {
       // the host pulls the refined detail when it shows a person the card; a judge never does, so it costs nothing and
       // no result speaks of a card nobody saw (a failed refinement shows the detail as it was)
       const base = req.askDetail;
+      // one refinement per ask, shared by every caller (one card on two surfaces): the promise is cached, not the value
       let shown: ToolAskDetail | undefined;
-      const pull = base && refine ? async (): Promise<ToolAskDetail> => (shown ??= await refine(base).catch(() => base)) : undefined;
+      let pending: Promise<ToolAskDetail> | undefined;
+      const pull = base && refine ? (): Promise<ToolAskDetail> => (pending ??= refine(base).catch(() => base).then((d) => (shown = d))) : undefined;
       const answered = await this.cfg.onAsk(req, {
         reason: d.reason,
         safetyReason: d.safetyReason,

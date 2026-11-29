@@ -102,6 +102,15 @@ describe("GenerateImage's ask detail is what the call then submits", () => {
     expect(r.result).toContain("not as the card said: 1536×1024, not 816×816");
   });
 
+  test("two surfaces pulling the same card at once get one resolve and the same detail", async () => {
+    const r = await resolvingRun(async (ask) => {
+      const [a, b] = await Promise.all([ask.resolveAskDetail!(), ask.resolveAskDetail!()]);
+      expect(a).toBe(b);
+      return a as ImageAskDetail;
+    });
+    expect([r.resolves, r.shown[0]!.resolved?.model]).toEqual([1, "gpt-image-2"]);
+  });
+
   test("through the engine, a judge decides with no card: no resolve, no wait, and the result never speaks of a card", async () => {
     const r = await resolvingRun(async (ask) => ask.askDetail as ImageAskDetail);
     expect([r.resolves, r.submits.length, r.shown[0]!.resolved]).toEqual([0, 1, undefined]);
