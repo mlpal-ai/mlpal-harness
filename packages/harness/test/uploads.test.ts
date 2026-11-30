@@ -94,6 +94,40 @@ describe("UploadStore", () => {
     expect((await lstat(join(linked, "uploads"))).isSymbolicLink()).toBe(true);
   });
 
+  test("a FIFO at an upload's name reads as missing at once, never waiting for a writer; a put replaces it", async () => {
+    const store = new UploadStore(root);
+    await mkdir(join(root, "uploads"));
+    const fifo = join(root, "uploads", `${sha(PNG)}.png`);
+    expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
+    expect(await store.load(sha(PNG))).toBeNull();
+    expect(await store.read({ type: "upload", sha256: sha(PNG), media_type: "image/png", name: "p.png", size: PNG.length })).toBeNull();
+    await store.put(PNG, { mediaType: "image/png" });
+    expect((await lstat(fifo)).isFile()).toBe(true);
+    expect(await store.load(sha(PNG))).toMatchObject({ mediaType: "image/png" });
+  }, 3_000);
+
+  test("a folder at an upload's name reads as missing; a put there fails and leaves no temporary file", async () => {
+    const store = new UploadStore(root);
+    await mkdir(join(root, "uploads", `${sha(PNG)}.png`), { recursive: true });
+    await writeFile(join(root, "uploads", `${sha(PNG)}.png`, "x"), "x");
+    expect(await store.load(sha(PNG))).toBeNull();
+    await expect(store.put(PNG, { mediaType: "image/png" })).rejects.toThrow();
+    expect(await readdir(join(root, "uploads"))).toEqual([`${sha(PNG)}.png`]);
+  }, 3_000);
+
+  test("a write that fails part-way (a full disk) leaves no temporary file and no upload", async () => {
+    const full = Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+    const store = new UploadStore(root, {
+      writeFile: async (path, bytes) => {
+        await writeFile(path, bytes.subarray(0, 10));
+        throw full;
+      },
+    });
+    await expect(store.put(PNG, { mediaType: "image/png" })).rejects.toMatchObject({ code: "ENOSPC" });
+    expect(await readdir(join(root, "uploads"))).toEqual([]);
+    expect(await store.load(sha(PNG))).toBeNull();
+  });
+
   test("read wants the reference's own type", async () => {
     const store = new UploadStore(root);
     const ref = await store.put(PNG, { mediaType: "image/png" });

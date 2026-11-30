@@ -83,28 +83,46 @@ function extensionFor(name: string, type: UploadType): string {
   return type.extensions.includes(own) ? own : type.extensions[0];
 }
 
-/** A regular file's bytes, opened without following a link; null when it is not one or is over `maxBytes`. */
+const ABSENT: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "ELOOP"]);
+const absent = (e: unknown): boolean => ABSENT.has((e as NodeJS.ErrnoException).code ?? "");
+
+/**
+ * A regular file's bytes, or null when the name holds anything else (absent, a link, a FIFO, a device, a folder) or
+ * more than `maxBytes`. Never blocks on what the name holds: the path must be a regular file before it is opened (an
+ * open of a FIFO waits for a writer), the open neither follows a link nor waits, and the handle must be that same file
+ * (device and inode), so a swap between the check and the open reads as absent.
+ */
 async function readPlainFile(path: string, maxBytes: number): Promise<Uint8Array | null> {
-  let handle;
-  try {
-    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ELOOP" || code === "ENOTDIR") return null;
+  const before = await lstat(path).catch((e) => {
+    if (absent(e)) return null;
     throw e;
-  }
+  });
+  if (!before?.isFile() || before.size > maxBytes) return null;
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((e) => {
+    if (absent(e)) return null;
+    throw e;
+  });
+  if (!handle) return null;
   try {
     const st = await handle.stat();
-    if (!st.isFile() || st.size > maxBytes) return null;
+    if (!st.isFile() || st.dev !== before.dev || st.ino !== before.ino || st.size > maxBytes) return null;
     return new Uint8Array(await handle.readFile());
   } finally {
     await handle.close();
   }
 }
 
+/** The one write the store makes, a seam so a test can fail it part-way (a full disk, a quota). */
+export interface UploadWrites {
+  writeFile(path: string, bytes: Uint8Array, o: { flag: "wx"; mode: number }): Promise<void>;
+}
+
 export class UploadStore implements UploadReader {
   /** `root`: the workspace root; uploads live in `<root>/uploads/`. */
-  constructor(private readonly root: string) {}
+  constructor(
+    private readonly root: string,
+    private readonly writes: UploadWrites = { writeFile },
+  ) {}
 
   static accepts(mediaType: string): boolean {
     return typeOf(mediaType) !== undefined;
@@ -122,8 +140,8 @@ export class UploadStore implements UploadReader {
     if (kept) return { type: "upload", sha256, media_type: kept.mediaType, name, size: bytes.length };
     const dir = await this.dir({ create: true });
     const tmp = join(dir, `.${randomUUID()}.tmp`);
-    await writeFile(tmp, bytes, { flag: "wx", mode: 0o644 });
     try {
+      await this.writes.writeFile(tmp, bytes, { flag: "wx", mode: 0o644 });
       await rename(tmp, join(dir, `${sha256}.${extensionFor(name, type)}`));
     } catch (e) {
       await rm(tmp, { force: true });

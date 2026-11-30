@@ -553,6 +553,11 @@ export type ClientMessage =
       /** 0.26.8 (capability "display"): what this client draws, sent with every run. Absent: the run is served exactly
        *  as before. An invalid one (parseDisplayCaps) is dropped, never the run. */
       display?: DisplayCaps;
+      /** 0.29.0 (capability "attachment_files"), also on load_session and watch: this client draws upload references.
+       *  Once a connection has said so on any of the three, serve sends it references as stored; to a connection that
+       *  never has (a page from before 0.29.0), each reference is a text block naming the file, so its turn still
+       *  shows the person's words. */
+      attachmentFiles?: true;
     }
   /** Steer a session. yodex/2 (capability "mail"): `requestId` is echoed on the send_result. */
   | { type: "send"; requestId?: string; sessionId: string; text: string }
@@ -581,7 +586,7 @@ export type ClientMessage =
   | { type: "list_skills"; requestId?: string }
   /** yodex/2: `limit` returns the newest `limit` entries (before `before`, an entry uuid, when
    *  given); `session_history.hasMore` says whether older entries exist. */
-  | { type: "load_session"; requestId?: string; sessionId: string; before?: string; limit?: number }
+  | { type: "load_session"; requestId?: string; sessionId: string; before?: string; limit?: number; /** 0.29.0 */ attachmentFiles?: true }
   | { type: "permission_response"; id: string; decision: "allow" | "deny"; reason?: string; store?: SessionStoreGrant; /** P3 2.6: the session the answered ask belongs to (the scheduler sets it). */ sessionId?: string; /** 0.26.0 (C8) */ delegated?: DelegatedCredential }
   /** yodex/2: the answer to a question_request, or to a parked question named by load_session. */
   | { type: "question_response"; id: string; outcome: AskOutcome; store?: SessionStoreGrant; /** P3 2.6: the session the answered park or ask belongs to; with it, `id` may be the projection's park id. */ sessionId?: string; /** 0.26.0 (C8) */ delegated?: DelegatedCredential }
@@ -626,7 +631,7 @@ export type ClientMessage =
    *  connection without loading its history. A run or load_session watches implicitly. */
   /** `noticesAfter` (capability "queue"): replay the session's `inbox_rejected` notices after this store seq (a
    *  reconnecting client's last seen `seq`) before anything else for it. */
-  | { type: "watch"; sessionId: string; noticesAfter?: number }
+  | { type: "watch"; sessionId: string; noticesAfter?: number; /** 0.29.0 */ attachmentFiles?: true }
   | WithdrawMessage
   /** 0.26.0 (capability "secret_reveal"): the card was redeemed; the engine records it, so history says `revealed`. */
   | { type: "secret_revealed"; sessionId: string; toolUseId: string }
