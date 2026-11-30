@@ -103,7 +103,8 @@ export type ServerCapability =
   | "incognito" // 0.26.5: run.memory "incognito" starts a session with memory off; SessionSummary.memory
   | "display" // 0.26.8: run.display is honoured: the Show tool is offered and tool_result.display carries what it showed
   | "hop_home" // W3-1: get_home → home, then home_update per block: the HOP's declared starters and home blocks (home.ts)
-  | "tools_admin"; // tools-admin (T-1, T-3): the owner's MCP servers and plugins (tools-admin.ts); a workspace's own serve only
+  | "tools_admin" // tools-admin (T-1, T-3): the owner's MCP servers and plugins (tools-admin.ts); a workspace's own serve only
+  | "attachment_files"; // 0.29.0: run.blocks' inline images and PDFs are kept in the workspace's uploads/ and the history carries an upload reference (content.ts uploadSourceSchema); the bytes are at attachments/<sha256> beside the page, behind the same cookie
 
 /** 0.22.0: a schedule as a client writes it (SCHEDULES-WIRE.md §1). `cadence`: `every <dur>` | `daily@HH:MM` | a
  *  5-field cron; `timezone`: IANA, required; `delivery`: the store is always a sink; `mode`: a new conversation per
@@ -516,7 +517,9 @@ export type ClientMessage =
       prompt: string;
       model?: string;
       mode?: string;
-      /** yodex/2: attachments sent with the prompt (capability "attachments"). */
+      /** yodex/2: attachments sent with the prompt (capability "attachments"). 0.29.0 (capability "attachment_files"):
+       *  an inline image or PDF is written once to the workspace's uploads/ and the session keeps an upload reference;
+       *  an upload reference sent back (a message put back in the draft) must name a file that is there. */
       blocks?: ContentBlock[];
       /** yodex/2: the HOP for this run, bare (`coding`: the newest installed version) or as
        *  `name@version` (`ready.hop`, `SessionSummary.hop`); both reach the same serve. Without
@@ -881,4 +884,4 @@ export const CLOSE_PRINCIPAL_REFUSED = { code: 4403, reason: "principal refused"
 
 /** This package's version, sent as `ready.engine.harnessProtocol`. Kept equal to package.json
  *  (a test checks). */
-export const HARNESS_PROTOCOL_VERSION = "0.28.0";
+export const HARNESS_PROTOCOL_VERSION = "0.29.0";

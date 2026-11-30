@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import {
+  attachmentPath,
+  toolResultBlocksSchema,
+  uploadSourceSchema,
   CHART_OPTIONAL_MARKS,
   CLOSE_PRINCIPAL_REFUSED,
   DISPLAY_CATALOG,
@@ -284,11 +287,39 @@ describe("0.22.4 (SandboxRefusal: the remote sandbox at capacity)", () => {
   });
 });
 
-describe("0.28.0 (media kinds and GenerateImage's block, the arc mark by declaration, hop_home, tools_admin; additive)", () => {
+describe("0.29.0 (attachment_files: uploads by reference; additive)", () => {
   test("version", () => {
-    expect(HARNESS_PROTOCOL_VERSION).toBe("0.28.0");
-    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.28.0");
+    expect(HARNESS_PROTOCOL_VERSION).toBe("0.29.0");
+    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.29.0");
   });
+
+  const sha = "a".repeat(64);
+  const upload = { type: "upload", sha256: sha, media_type: "image/png", name: "photo.png", size: 12 };
+
+  test("an image or a document in a message takes an upload reference; an inline block still parses as before", () => {
+    const cap: ServerCapability = "attachment_files";
+    expect(cap).toBe("attachment_files");
+    expect(contentBlockSchema.parse({ type: "image", source: upload })).toEqual({ type: "image", source: upload } as never);
+    expect(contentBlockSchema.parse({ type: "document", source: { ...upload, media_type: "application/pdf" } }).type).toBe("document");
+    const inline = { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } };
+    expect(contentBlockSchema.parse(inline)).toEqual(inline as never);
+    expect(attachmentPath(sha)).toBe(`attachments/${sha}`);
+  });
+
+  test("a reference's sha256 is 64 lowercase hex characters, nothing else", () => {
+    for (const bad of ["A".repeat(64), "a".repeat(63), "a".repeat(65), `../${"a".repeat(61)}`, `${"a".repeat(63)}/`, ""]) {
+      expect(uploadSourceSchema.safeParse({ ...upload, sha256: bad }).success).toBe(false);
+    }
+    expect(uploadSourceSchema.safeParse({ ...upload, size: -1 }).success).toBe(false);
+  });
+
+  test("a tool result's images stay inline: no upload reference rides one", () => {
+    expect(toolResultBlocksSchema.safeParse([{ type: "image", source: upload }]).success).toBe(false);
+    expect(toolResultBlocksSchema.safeParse([{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } }]).success).toBe(true);
+  });
+});
+
+describe("0.28.0 (media kinds and GenerateImage's block, the arc mark by declaration, hop_home, tools_admin; additive)", () => {
 
   test("the new capabilities are named, and the catalog is still harness.v1/1 (every addition is opt-in by declaration)", () => {
     const added: ServerCapability[] = ["hop_home", "tools_admin"];

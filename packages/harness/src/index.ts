@@ -68,6 +68,8 @@ export * from "./context/compaction";
 export * from "./context/report";
 export * from "./context/mentions";
 export * from "./context/attachments";
+export * from "./store/uploads";
+export { resolveUploads, unresolvedUploadText, type UnresolvedUpload } from "./gateway/uploads";
 export * from "./hooks/types";
 export * from "./hooks/engine";
 export * from "./mcp/manager";

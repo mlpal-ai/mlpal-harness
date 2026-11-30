@@ -26,8 +26,10 @@ export const IMAGE_MEDIA: Record<string, string> = {
   ".gif": "image/gif",
   ".webp": "image/webp",
 };
-const IMAGE_MAX = 5 * 1024 * 1024;
-const PDF_MAX = 20 * 1024 * 1024;
+/** The largest image a person may attach: the providers' own limit. */
+export const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+/** The largest PDF a person may attach. */
+export const PDF_MAX_BYTES = 20 * 1024 * 1024;
 const DOCX_TEXT_MAX = 80_000;
 
 export type AttachmentKind = "image" | "pdf" | "docx";
@@ -152,7 +154,7 @@ async function toAttachment(path: string, cwd: string): Promise<Attachment | nul
   try {
     if (kind === "image" || kind === "pdf") {
       const buf = await readFile(abs);
-      const max = kind === "image" ? IMAGE_MAX : PDF_MAX;
+      const max = kind === "image" ? IMAGE_MAX_BYTES : PDF_MAX_BYTES;
       if (buf.length > max) {
         return { path: abs, name, kind, skipped: `too large (${(buf.length / 1e6).toFixed(1)} MB)` };
       }

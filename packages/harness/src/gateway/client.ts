@@ -16,6 +16,8 @@ import { type RunStamp, traceHeaders } from "../telemetry/stamp";
 import { type Metrics, noopMetrics } from "../obs/metrics";
 import { MALFORMED_INPUT_KEY, parseJsonLenient } from "../tools/json";
 import { parseSSE } from "./sse";
+import { resolveUploads } from "./uploads";
+import type { UploadReader } from "../store/uploads";
 
 /** A static key or a function returning the current key (rotating credentials). */
 export type KeyProvider = string | (() => string);
@@ -70,6 +72,9 @@ export interface GatewayConfig {
   /** Time for the retry waits, injectable so tests run on a manual clock. */
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  /** 0.29.0: where upload references are read back to bytes at each call (gateway/uploads.ts). Absent: a reference
+   *  reaches the model as a line saying its file is not here. */
+  uploads?: UploadReader;
 }
 
 /** C6's value shape for `X-MLPal-On-Behalf-Of`. */
@@ -419,6 +424,7 @@ export class GatewayClient implements ModelClient {
   private readonly metrics: Metrics;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
+  private readonly uploads: UploadReader | undefined;
 
   constructor(cfg: GatewayConfig) {
     this.baseUrl = cfg.baseUrl.replace(/\/$/, "");
@@ -432,6 +438,7 @@ export class GatewayClient implements ModelClient {
     this.metrics = cfg.metrics ?? noopMetrics;
     this.sleep = cfg.sleep ?? sleep;
     this.now = cfg.now ?? Date.now;
+    this.uploads = cfg.uploads;
     if (cfg.onBehalfOf !== undefined && !ON_BEHALF_OF.test(cfg.onBehalfOf)) throw new Error("gateway on-behalf-of must be 1-64 printable ASCII characters with no spaces (C6)");
     this.onBehalf = cfg.onBehalfOf !== undefined ? { "x-mlpal-on-behalf-of": cfg.onBehalfOf } : {};
   }
@@ -472,6 +479,11 @@ export class GatewayClient implements ModelClient {
     const spendStarted = this.now();
     const userSignal = anySignal(this.externalSignal, req.signal);
     this.metrics.increment("gateway.calls", 1, { model: req.model });
+    // Once per call, before any attempt: a retry or a failover sends the same bytes.
+    const messages = await resolveUploads(req.messages, this.uploads, (s, why) => {
+      this.logger.warn("gateway.upload_unresolved", { sha256: s.sha256.slice(0, 12), media_type: s.media_type, reason: why });
+      this.metrics.increment("gateway.upload_unresolved", 1, { reason: why });
+    });
     // Model failover ladder: primary first, then same-tier alternates from the catalog. We advance
     // to the next model only after exhausting same-model retries, and only pre-content.
     const models = [req.model, ...(req.fallbackModels ?? []).filter((m) => m && m !== req.model)];
@@ -506,7 +518,7 @@ export class GatewayClient implements ModelClient {
       const idle = this.idleTimeout(userSignal);
       try {
         const res = await this.connect(
-          this.buildBody({ ...req, model }),
+          this.buildBody({ ...req, messages, model }),
           model,
           userSignal,
           idle,
