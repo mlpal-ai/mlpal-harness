@@ -540,3 +540,44 @@ describe("in the engine: the block reaches only a client that draws images, and 
     expect(r.usage.compute_units).toBeCloseTo(0.04, 6);
   });
 });
+
+describe("an image made from others names them (made_by.from), so a client can show the versions together", () => {
+  const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+  const JPEG = head("jpeg 800x600, EXIF without GPS");
+  const specOf = (r: ToolResult) => (r.meta!.display![0] as { spec: unknown }).spec;
+
+  test("an edit names each reference as the engine read it: path, type, size, hash and sides", async () => {
+    const r = await tool(new FakeGateway())({ prompt: "warmer light", references: ["uploads/ref-a.png", "uploads/ref-b.jpg"] });
+    const env = r.meta!.display![0]!;
+    expect(displayEnvelopeSchema.safeParse(env).success).toBe(true);
+    expect((specOf(r) as { made_by: { from: unknown } }).made_by.from).toEqual([
+      { media: { path: "uploads/ref-a.png", mime: "image/png", bytes: PNG.length, sha256: sha(PNG) }, width: 1536, height: 1024 },
+      { media: { path: "uploads/ref-b.jpg", mime: "image/jpeg", bytes: JPEG.length, sha256: sha(JPEG) }, width: 800, height: 600 },
+    ]);
+  });
+
+  test("a set made from one reference names it once, at the set's level", async () => {
+    const r = await tool(new FakeGateway())({ prompt: "four takes", n: 2, references: ["uploads/ref-a.png"] });
+    const spec = specOf(r) as { images: Array<Record<string, unknown>>; made_by: { from: Array<{ media: { path: string } }> } };
+    expect(spec.made_by.from.map((f) => f.media.path)).toEqual(["uploads/ref-a.png"]);
+    expect(spec.images.every((i) => !("made_by" in i))).toBe(true);
+  });
+
+  test("an image made from a prompt alone names nothing", async () => {
+    const r = await tool(new FakeGateway())({ prompt: "a red fox" });
+    expect("from" in (specOf(r) as { made_by: object }).made_by).toBe(false);
+  });
+
+  test("saved again from its job, it names the references its journal recorded, but not one that changed since", async () => {
+    const gw = new FakeGateway({ jobs: [{ status: "succeeded", id: "job-1", result: result(1) }] });
+    const t = createGenerateImageTool({ images: gw, models: () => [IMAGE_MODEL], now, sleep: async () => {} });
+    const entries = [
+      { toolUseId: "toolu_a", data: { phase: "asked", prompt: "warmer", references: [{ path: "uploads/ref-a.png", sha256: sha(PNG) }, { path: "uploads/ref-b.jpg", sha256: "0".repeat(64) }] } },
+      { toolUseId: "toolu_a", data: { phase: "job", jobId: "job-1" } },
+    ];
+    const r = await t.call({ job: "job-1" } as never, { cwd: root, roots: [root], toolUseId: "toolu_b", journal: { append: async () => {}, read: async () => entries as never } });
+    expect(r.isError).toBeUndefined();
+    const from = (specOf(r) as { made_by: { from: Array<{ media: { path: string } }> } }).made_by.from;
+    expect(from.map((f) => f.media.path)).toEqual(["uploads/ref-a.png"]);
+  });
+});

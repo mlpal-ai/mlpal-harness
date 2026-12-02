@@ -6,9 +6,12 @@ import {
   checkShowInput,
   DISPLAY_CATALOG,
   humanBytes,
+  MADE_FROM_MAX,
   MEDIA_EXTENSION,
   sniffMedia,
   type DisplayEnvelope,
+  type MadeFrom,
+  type MediaFacts,
   type MediaProbeResult,
   type ImageAskDetail,
   type ToolAskDetail,
@@ -104,6 +107,14 @@ const L = {
   pollBackoffMs: 30_000,
 } as const;
 const REFERENCE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+/** A reference as sent, with what the engine read of it (its lineage record, `madeFrom`). */
+type Reference = ImageReference & { path: string; sha256: string; facts: MediaFacts };
+
+/** A reference as the made image's `made_by.from` names it: the file as read, and its sides when its header said. */
+function madeFrom(f: MediaFacts): MadeFrom {
+  return { media: { path: f.path, mime: f.mime, bytes: f.bytes, sha256: f.sha256 }, ...(f.width && f.height ? { width: f.width, height: f.height } : {}) };
+}
 const RESULT_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const SIZE = /^(?:square|landscape|portrait|wide|tall|auto|\d{1,2}:\d{1,2}|\d{2,5}x\d{2,5})$/;
 
@@ -304,8 +315,8 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
     guard(() => (deps.metrics ?? noopMetrics).histogram("image.resolve_ms", fields.ms, { outcome: o.outcome }));
   }
 
-  function references(paths: string[], ctx: ToolContext): (ImageReference & { path: string; sha256: string })[] | ToolResult {
-    const out: (ImageReference & { path: string; sha256: string })[] = [];
+  function references(paths: string[], ctx: ToolContext): Reference[] | ToolResult {
+    const out: Reference[] = [];
     const faults: string[] = [];
     for (const p of paths) {
       const f = readMedia({ path: p, maxBytes: L.referenceBytes }, ctx);
@@ -317,7 +328,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
         faults.push(`MEDIA_TYPE_NOT_ALLOWED references: ${f.facts.path} is ${f.facts.mime}; a reference is PNG, JPEG or WebP`);
         continue;
       }
-      out.push({ base64: Buffer.from(f.bytes.buffer, f.bytes.byteOffset, f.bytes.byteLength).toString("base64"), mime_type: f.facts.mime, path: f.facts.path, sha256: f.facts.sha256 });
+      out.push({ base64: Buffer.from(f.bytes.buffer, f.bytes.byteOffset, f.bytes.byteLength).toString("base64"), mime_type: f.facts.mime, path: f.facts.path, sha256: f.facts.sha256, facts: f.facts });
     }
     if (faults.length) {
       const first = faults[0]!.split(" ")[0]!;
@@ -405,8 +416,19 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
     return refuse("IMAGE_FAILED", `the gateway could not make it: ${e.message.slice(0, 300)}`);
   }
 
+  /** The images a resumed call was made from: its journal's references read again, each only while it is still the file
+   *  that was sent (the same hash); one that changed or went is left out, since what it was can no longer be shown. */
+  function journalFrom(asked: Record<string, unknown>, ctx: ToolContext): MadeFrom[] {
+    const files = Array.isArray(asked.references) ? (asked.references as Array<{ path?: unknown; sha256?: unknown }>) : [];
+    return files.flatMap((f) => {
+      if (typeof f.path !== "string" || typeof f.sha256 !== "string") return [];
+      const read = readMedia({ path: f.path, maxBytes: L.referenceBytes }, ctx);
+      return "code" in read || read.facts.sha256 !== f.sha256 ? [] : [madeFrom(read.facts)];
+    });
+  }
+
   /** A finished render: its charge on record (at most once per call), then its files saved and shown. */
-  async function finish(rendered: Rendered, o: { prompt: string; stem: string; key: string; charge: boolean }, ctx: ToolContext): Promise<ToolResult> {
+  async function finish(rendered: Rendered, o: { prompt: string; stem: string; key: string; charge: boolean; from: MadeFrom[] }, ctx: ToolContext): Promise<ToolResult> {
     const { result, jobId } = rendered;
     // the charge is recorded where the engine first learns of it, on any path, once per job (review R5b)
     if (o.charge) await ctx.spend?.({ input_tokens: result.cost.input_tokens ?? 0, output_tokens: result.cost.output_tokens ?? 0, compute_units: result.cost.compute_units }, { once: `job:${jobId}` });
@@ -415,7 +437,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
     if (!("dir" in where)) return notSaved(result, jobId, [], "media/<date> could not be used");
     const { written, failure } = await store(result, o.stem, where, ctx.signal);
     if (failure) return notSaved(result, jobId, written, failure);
-    return shown(o.prompt, result, written, o.key, ctx);
+    return shown(o.prompt, result, written, o.key, o.from, ctx);
   }
 
   /** A request whose job the gateway never named before its engine died: the same request under the same key, inside
@@ -439,7 +461,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
       // a 409: the key's job exists with another body; whether it billed cannot be told from here
       return String(rendered.content).includes("already used for a different request") ? unconfirmed(asked, ctx, "the gateway holds another request under this key") : rendered;
     }
-    return finish(rendered, { prompt, stem: typeof asked.stem === "string" ? asked.stem : stemOf(input.name ?? prompt), key, charge: true }, ctx);
+    return finish(rendered, { prompt, stem: typeof asked.stem === "string" ? asked.stem : stemOf(input.name ?? prompt), key, charge: true, from: refs.map((r) => madeFrom(r.facts)) }, ctx);
   }
 
   /** A charge that may have happened and cannot be confirmed: on the session as a flagged estimate, said once. */
@@ -478,7 +500,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
     if (!("result" in rendered)) return rendered;
     const prompt = typeof asked.prompt === "string" ? asked.prompt : "an image made earlier in this session";
     // a timed-out or stopped call never learned the charge: this one may be the first to (once per job)
-    return finish(rendered, { prompt, stem: stemOf(input.name ?? (typeof asked.stem === "string" ? asked.stem : prompt)), key: ctx.toolUseId ?? jobId, charge: true }, ctx);
+    return finish(rendered, { prompt, stem: stemOf(input.name ?? (typeof asked.stem === "string" ? asked.stem : prompt)), key: ctx.toolUseId ?? jobId, charge: true, from: journalFrom(asked, ctx) }, ctx);
   }
 
   /** Download each result and write it into `dir`, never over an existing file. Stops at the first failure and says
@@ -604,7 +626,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
       });
       const rendered = await render(prompt, pinned ? { ...input, model: pinned } : input, refs, key, async (jobId) => ctx.journal?.append({ phase: "job", jobId }), ctx.signal);
       if (!("result" in rendered)) return rendered;
-      return finish(rendered, { prompt, stem, key, charge: true }, ctx);
+      return finish(rendered, { prompt, stem, key, charge: true, from: refs.map((r) => madeFrom(r.facts)) }, ctx);
     },
     /**
      * Resumed after its engine died mid-call (review R5): reconciled from the journal. With its job on record, the job is
@@ -627,7 +649,7 @@ export function createGenerateImageTool(deps: GenerateImageDeps): Tool<Input> {
       const rendered = await poll(job, ctx.signal);
       if (!("result" in rendered)) return rendered;
       const prompt = typeof asked.prompt === "string" ? asked.prompt : input.prompt ?? "an image";
-      return finish(rendered, { prompt, stem: typeof asked.stem === "string" ? asked.stem : stemOf(prompt), key: ctx.toolUseId ?? jobId, charge: true }, ctx);
+      return finish(rendered, { prompt, stem: typeof asked.stem === "string" ? asked.stem : stemOf(prompt), key: ctx.toolUseId ?? jobId, charge: true, from: journalFrom(asked, ctx) }, ctx);
     },
   });
 }
@@ -661,7 +683,7 @@ function notAsCardSaid(shown: ToolContext["askDetail"], model: string, first: Me
 const sizeWords = (s: string) => s.replace(/^(\d+)x(\d+)$/, "$1×$2");
 
 /** The step: what the model reads, and the engine-written image or image_set block. */
-function shown(prompt: string, result: ImageResult, paths: string[], key: string, ctx: ToolContext): ToolResult {
+function shown(prompt: string, result: ImageResult, paths: string[], key: string, from: readonly MadeFrom[], ctx: ToolContext): ToolResult {
   const cu = result.cost.compute_units;
   const model = result.routing?.resolved_model ?? result.cost.model_name ?? result.model;
   const revised = result.data[0]?.revised_prompt ?? undefined;
@@ -691,7 +713,10 @@ function shown(prompt: string, result: ImageResult, paths: string[], key: string
     return { content: `${line}\n(not shown as a block: ${check.error.code} ${check.error.message})` };
   }
   const v = check.show;
-  const envelope = { v: 1, block_id: blockId, revision: 1, op: "snapshot", level: "block", kind: v.kind, catalog: DISPLAY_CATALOG, spec: v.spec, fallback: { text: v.fallback }, source: { by: "engine", tool_use_ids: [key] }, status: "ok" } as DisplayEnvelope;
+  // the images it was made from are the engine's own record (a model's Show cannot name them): added after the check
+  const checked = v.spec as { made_by?: { kind: string } };
+  const made = from.length && checked.made_by?.kind === "generated" ? { ...v.spec, made_by: { ...checked.made_by, from: from.slice(0, MADE_FROM_MAX) } } : v.spec;
+  const envelope = { v: 1, block_id: blockId, revision: 1, op: "snapshot", level: "block", kind: v.kind, catalog: DISPLAY_CATALOG, spec: made, fallback: { text: v.fallback }, source: { by: "engine", tool_use_ids: [key] }, status: "ok" } as DisplayEnvelope;
   return { content: line, meta: { display: [envelope], displayText: `${line}\n${v.fallback}` } };
 }
 
