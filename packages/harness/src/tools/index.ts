@@ -15,7 +15,9 @@ export { digestTool } from "./builtin/digest";
 export { monitorTool, setMonitorLimit } from "./builtin/bash";
 export {
   createAskUserQuestionTool,
+  formatFormAnswer,
   formatOutcome,
+  formOf,
   type AskAnswer,
   type AskOption,
   type AskOutcome,

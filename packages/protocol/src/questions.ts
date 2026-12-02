@@ -1,3 +1,5 @@
+import type { AskForm, FormValues } from "./forms.js";
+
 /**
  * Structured questions on the wire: what AskUserQuestion (harness tools/builtin/ask.ts) asks
  * and what the person answers. The engine's own zod schema is stricter (a header is always
@@ -16,6 +18,9 @@ export interface AskQuestion {
   header?: string;
   multiSelect?: boolean;
   options?: AskOption[];
+  /** A form in place of choices (forms.ts): the question is then its text version, options are empty, and a client
+   *  that draws forms answers with `AskAnswer.values`. */
+  form?: AskForm;
 }
 
 export interface AskAnswer {
@@ -24,6 +29,8 @@ export interface AskAnswer {
   answers: string[];
   /** Free-text note attached to a selection. */
   note?: string;
+  /** A form's values by field id (`answers` then holds their readable line). Absent for a form answered as text. */
+  values?: FormValues;
 }
 
 export interface AskOutcome {
