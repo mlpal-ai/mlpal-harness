@@ -129,3 +129,46 @@ describe("simulated", () => {
     expect(r.meta?.display?.[0]).not.toHaveProperty("simulated");
   });
 });
+
+describe("whatif in the engine", () => {
+  const WHATIF_SHOW = {
+    block_id: "ridgeline-whatif",
+    kind: "whatif",
+    spec: {
+      inputs: [{ id: "qty", label: "Transfer from Reno", type: "number", min: 0, max: 2000, step: 100, default: 1200, unit: "units" }],
+      outputs: [{ id: "reno", label: "Reno cover", expr: "(3400 - qty) / 420", unit: "weeks", digits: 1 }],
+      options: [{ id: "none", name: "Wait for the PO", values: { qty: 0 } }, { id: "rec", name: "Transfer 1,200", values: { qty: 1200 } }],
+    },
+    fallback: { text: "Transfer 1,200 units from Reno: Reno keeps 5.2 weeks of cover, above its 4-week floor." },
+  };
+
+  test("offered only when named; the prompt then gives its rule and the expression language", () => {
+    expect(resolveDisplay(WEB)!.kinds.has("whatif")).toBe(false);
+    const section = displayInstructions(resolveDisplay({ ...WEB, kinds: ["whatif"] })!);
+    expect(section).toContain("- whatif: a recommendation that rests on numbers the person may want to change");
+    expect(section).toContain("guard it with if(d == 0, 0, n / d)");
+    expect(section).toContain("min, max, round, floor, ceil, abs, clamp, if, and, or, not");
+  });
+
+  test("Show's schema names its members; with scenarios, options names both shapes", () => {
+    type S = { properties: { kind: { enum: string[] }; spec: { properties: Record<string, { description?: string; items?: { required?: string[] } }>; description: string } } };
+    const alone = showJsonSchemaFor(resolveDisplay({ ...WEB, kinds: ["whatif"] })!.kinds) as S;
+    for (const m of ["inputs", "outputs", "series", "options"]) expect([m, m in alone.properties.spec.properties]).toEqual([m, true]);
+    expect(alone.properties.spec.properties.options!.items!.required).toEqual(["id", "name", "values"]);
+    const both = showJsonSchemaFor(resolveDisplay({ ...WEB, kinds: ["scenarios", "whatif"] })!.kinds) as S;
+    expect(both.properties.spec.properties.options!.description).toBe("scenarios: 2 to 4 options; whatif: 2 to 4 settings of the inputs");
+    expect(both.properties.spec.properties.options!.items!.required).toEqual(["id", "name"]);
+    expect(both.properties.spec.description).toContain("whatif {inputs, outputs, series?, options?: [{id, name, values}]}");
+  });
+
+  test("a valid what-if is shown as sent; one that divides by zero at a slider's end is refused with the guard", async () => {
+    const caps = { ...WEB, kinds: ["whatif" as const] };
+    const ok = await tool(caps).call(WHATIF_SHOW);
+    expect(ok.isError).toBeFalsy();
+    expect(ok.meta?.display?.[0]).toMatchObject({ level: "block", kind: "whatif", spec: WHATIF_SHOW.spec });
+    const bad = await tool(caps).call({ ...WHATIF_SHOW, spec: { ...WHATIF_SHOW.spec, outputs: [{ id: "reno", label: "Reno cover", expr: "3400 / qty" }] } });
+    expect(bad.isError).toBe(true);
+    expect(JSON.stringify(bad.content)).toContain("at option Wait for the PO, reno cannot be worked out");
+    expect(JSON.stringify(bad.content)).toContain("if(d == 0, 0, n / d)");
+  });
+});

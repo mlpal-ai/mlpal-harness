@@ -1,4 +1,4 @@
-import { AUDIO_MIME_TYPES, BLOCK_KINDS, CHART_OPTIONAL_MARKS, DEFAULT_BLOCK_KINDS, DISPLAY_CATALOG, DISPLAY_LIMITS, IMAGE_MIME_TYPES, VIDEO_MIME_TYPES, isMediaKind, MEDIA_KINDS, MORE_LIMITS, type BlockKind, type DisplayCaps, type DisplayKind, type MediaKind } from "@mlpal/harness-protocol";
+import { AUDIO_MIME_TYPES, BLOCK_KINDS, CHART_OPTIONAL_MARKS, DEFAULT_BLOCK_KINDS, DISPLAY_CATALOG, DISPLAY_LIMITS, EXPR_FUNCTIONS, EXPR_LIMITS, IMAGE_MIME_TYPES, VIDEO_MIME_TYPES, isMediaKind, MEDIA_KINDS, MORE_LIMITS, WHATIF_LIMITS, type BlockKind, type DisplayCaps, type DisplayKind, type MediaKind } from "@mlpal/harness-protocol";
 
 /**
  * What this engine shows a run's client (DISPLAY-PROTOCOL-v0 §4.2): the block kinds it draws. Only a client that
@@ -55,6 +55,11 @@ export const KIND_EXAMPLES: Record<BlockKind, unknown> = {
   graph: { nodes: [{ id: "gw", label: "edge-gateway", status: "ok" }, { id: "checkout", label: "checkout-api", status: "bad", meta: "p99 2.4 s" }], edges: [{ from: "gw", to: "checkout", label: "1.2k rps", status: "bad" }] },
   scenarios: { options: [{ id: "a", name: "A", title: "Fly PO 4471 in", rows: [{ label: "Extra cost", value: "$18,400" }] }, { id: "b", name: "B", title: "Transfer from Reno", rows: [{ label: "Extra cost", value: "$3,100", tone: "ok" }] }], recommended: "b" },
   wafermap: { diameter: 3, bins: [{ id: "pass", label: "Pass", tone: "ok" }, { id: "edge", label: "Edge fail", tone: "bad" }], dies: [{ x: 1, y: 1, bin: "pass" }, { x: 0, y: 1, bin: "edge" }] },
+  whatif: {
+    inputs: [{ id: "qty", label: "Transfer from Reno", type: "number", min: 0, max: 2000, step: 100, default: 1200, unit: "units" }],
+    outputs: [{ id: "freight", label: "Freight", expr: "if(qty == 0, 0, 1300 + 1.5 * qty)", format: "currency", unit: "USD" }, { id: "low", label: "Lowest point", expr: "series_min", unit: "units" }],
+    series: { label: "Units on hand", x: ["2026-12-06", "2026-12-13"], columns: { demand: [800, 880] }, start: "2140", y: "max(0, prev + if(t == 1, qty, 0) - demand)" },
+  },
 };
 
 /** When to pick each kind: the first thing the model reads about it. */
@@ -70,6 +75,7 @@ const KIND_WHEN: Record<BlockKind, string> = {
   graph: "a network or topology: services and their calls, with health",
   scenarios: "2 to 4 options side by side, one recommended, for the person to choose",
   wafermap: "dies on a wafer coloured by bin, to see a spatial pattern",
+  whatif: "a recommendation that rests on numbers the person may want to change: sliders they move, results worked out as they do",
 };
 
 const KIND_RULES: Record<BlockKind, string> = {
@@ -92,6 +98,11 @@ const KIND_RULES: Record<BlockKind, string> = {
   sankey: `sankey: nodes [{id, label}] (at most ${MORE_LIMITS.sankeyNodes}), links [{from, to, value}] (at most ${MORE_LIMITS.sankeyLinks}, values positive, no cycle), unit?.`,
   graph: `graph: nodes [{id, label, layer?, status? ok|warn|bad|neutral, meta?}] (at most ${MORE_LIMITS.graphNodes}), edges [{from, to, label?, status?}] (at most ${MORE_LIMITS.graphEdges}); layer is the column, 0 at the left, laid out from the edges when absent.`,
   scenarios: `scenarios: options [{id, name, title?, rows [{label, value, tone?}]}], 2 to ${MORE_LIMITS.scenarioOptions}, the same row labels in each; recommended names an option id. The person replies with their choice.`,
+  whatif: `whatif: the defaults are your recommendation. inputs (at most ${WHATIF_LIMITS.inputs}) {id, label, type number, min, max, step, default, unit?, format? number|integer|percent|currency, digits?} or {id, label, type choice, choices [{value, label}], default}; ` +
+    `outputs (at most ${WHATIF_LIMITS.outputs}) {id, label, expr, unit?, format?, digits?, flag? {when, text, tone warn|bad}}; series? {label, x (at most ${WHATIF_LIMITS.points}, numbers or words), y, start?, columns? {name: [one number per x]}, rules? [{y, label}]}; options? 2 to ${WHATIF_LIMITS.options} [{id, name, title?, values {input id: value}}], drawn as lines beside the person's setting. ` +
+    `expr is arithmetic, at most ${EXPR_LIMITS.chars} characters: numbers, ids, + - * /, < <= > >= == !=, brackets and ${Object.keys(EXPR_FUNCTIONS).join(", ")}; if(c, a, b), and(a, b), not(a); no %, ^, &&, ?: or strings. ` +
+    "An output uses the inputs and the outputs before it, and series_min, series_max, series_first, series_last, series_sum; y uses the inputs, its columns, t (the point's index from 0), x (numeric x) and prev (the value at the point before; give start). " +
+    "Division by zero cannot be worked out: guard it with if(d == 0, 0, n / d). The engine runs the model at the defaults, each option and each input's ends. ids are lowercase letters, digits and _ (no dash).",
   wafermap: `wafermap: diameter (dies across), bins [{id, label, tone}] (at most ${MORE_LIMITS.waferBins}), dies [{x, y, bin}] with x and y from 0 to diameter - 1 (at most ${MORE_LIMITS.waferDies.toLocaleString("en-US")}, and the whole input at most ${DISPLAY_LIMITS.inputBytes / 1024} KiB: about 6,000 dies).`,
 };
 
@@ -99,7 +110,7 @@ const KIND_RULES: Record<BlockKind, string> = {
 const ARC_RULE = `chart mark arc, for a pie: theta and color, innerRadius for a donut; at most ${DISPLAY_LIMITS.chartSlices} slices, counted on a colour field of the data (one a transform makes counts every row).`;
 
 /** Kinds in the order the model should consider them. */
-const ORDER: BlockKind[] = ["kpis", "grid", "chart", "matrix", "scenarios", "hypotheses", "log", "tree", "graph", "sankey", "wafermap"];
+const ORDER: BlockKind[] = ["kpis", "grid", "chart", "matrix", "scenarios", "whatif", "hypotheses", "log", "tree", "graph", "sankey", "wafermap"];
 
 /** The media kinds' lines, for a client that draws them: a file by its workspace path (DISPLAY-PROTOCOL-v0.1-media). */
 const MEDIA_EXAMPLES: Record<MediaKind, unknown> = {
