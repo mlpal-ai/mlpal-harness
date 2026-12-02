@@ -29,6 +29,7 @@ import {
   type Usage,
   type UserEvent,
 } from "@mlpal/harness-protocol";
+import { memoryTrace } from "../memory/trace";
 import { redactText } from "../obs/redact";
 import { maybeCompact, renderTranscript } from "../context/compaction";
 import { type EventInbox, renderEvents, waitForEvent } from "../events/inbox";
@@ -2462,7 +2463,9 @@ export class AgentSession {
     });
 
     const result = make(shown, isError, blocks, diff, decision, refusal, sandboxRefusal, display);
-    return answered ? { ...result, answered } : result;
+    // W2-K: made from the memory tool's own answer (`raw`, before any hook note), never from the model's text.
+    const memory = tool?.memory && decision.behavior !== "deny" && typeof raw === "string" ? memoryTrace(tu.name, input, raw, isError) : undefined;
+    return { ...result, ...(answered ? { answered } : {}), ...(memory ? { memory } : {}) };
   }
 
   /** D-48: the person's answer to this exact call stands in for its ask, never for a policy denial: a rule that denies
