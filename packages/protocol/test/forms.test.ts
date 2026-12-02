@@ -242,5 +242,8 @@ describe("parseFieldText: what a person types at a terminal", () => {
     expect(parseFieldText(f("regions"), "1, East")).toEqual({ value: ["West", "East"] });
     expect(parseFieldText(f("regions"), "North")).toEqual({ error: "Choose from the options, separated by commas." });
     expect(parseFieldText(f("po"), "  ")).toEqual({ value: null });
+    const sizes: FormField = { id: "size", label: "Size", type: "select", options: ["1", "2", "4"] };
+    expect(parseFieldText(sizes, "4")).toEqual({ value: "4" });
+    expect(parseFieldText(sizes, "3")).toEqual({ value: "4" });
   });
 });

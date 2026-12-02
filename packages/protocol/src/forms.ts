@@ -543,8 +543,10 @@ export function parseFieldText(field: FormField, raw: string): { value: FormValu
   }
 }
 
+/** An option by its words, else by its number: an option that is itself a number ("2") is read as its words. */
 function optionOf(options: string[], t: string): string | undefined {
+  const named = options.find((o) => o.toLowerCase() === t.toLowerCase());
+  if (named !== undefined) return named;
   const n = Number(t);
-  if (Number.isInteger(n) && n >= 1 && n <= options.length) return options[n - 1];
-  return options.find((o) => o.toLowerCase() === t.toLowerCase());
+  return Number.isInteger(n) && n >= 1 && n <= options.length ? options[n - 1] : undefined;
 }
