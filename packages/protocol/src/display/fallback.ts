@@ -40,7 +40,7 @@ type Path = ReadonlyArray<string | number>;
 const REFERENCE_ONLY = /^(see|shown|as shown)\b/i;
 /** The kinds whose fallback states at least one number: what they show is numbers. A log, a tree, hypotheses or a
  *  network may be all words. */
-const NUMERIC_KINDS: ReadonlySet<string> = new Set(["chart", "kpis", "grid", "sankey", "wafermap"]);
+const NUMERIC_KINDS: ReadonlySet<string> = new Set(["chart", "kpis", "grid", "sankey", "wafermap", "whatif"]);
 /** Anything that could open HTML: a tag (whatever follows its name), a closing tag, a comment, CDATA, a processing
  *  instruction, an autolink. */
 const HTML = /<[A-Za-z!/?]/;

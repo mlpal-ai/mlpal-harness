@@ -9,6 +9,8 @@ export { arrived, asDisplayError, displayPath, type DisplayCheck, type DisplayEr
 export * from "./envelope.js";
 export * from "./block-schemas.js";
 export * from "./more-blocks.js";
+export * from "./whatif.js";
+export { EXPR_FUNCTIONS, EXPR_LIMITS, evalExpr, parseExpr, type Expr, type ExprFault, type ExprFunction, type ExprParse } from "./whatif-expr.js";
 export * from "./media-schemas.js";
 export * from "./caps.js";
 export { settleDisplays } from "./settle.js";

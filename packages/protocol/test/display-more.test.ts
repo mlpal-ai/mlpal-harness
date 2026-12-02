@@ -12,6 +12,7 @@ import {
   type MoreBlockSpec,
 } from "../src/index";
 import { SIMULATED_LINE } from "../src/display/show";
+import { WHATIF } from "./fixtures/display/whatif";
 
 /**
  * The later block kinds (more-blocks.ts, more-checks.ts): for each, a valid spec, each limit, malformed input refused
@@ -102,7 +103,7 @@ const WAFER = {
   ],
 };
 
-const VALID: Record<MoreBlockKind, unknown> = { matrix: MATRIX, log: LOG, hypotheses: HYPOTHESES, tree: TREE, sankey: SANKEY, graph: GRAPH, scenarios: SCENARIOS, wafermap: WAFER };
+const VALID: Record<MoreBlockKind, unknown> = { matrix: MATRIX, log: LOG, hypotheses: HYPOTHESES, tree: TREE, sankey: SANKEY, graph: GRAPH, scenarios: SCENARIOS, wafermap: WAFER, whatif: WHATIF };
 
 const FALLBACK = "Sorrel is on time most (93%) but its capacity figure is an unverified e-mail; Brightwater leads on 3 of 5.";
 const show = (kind: string, spec: unknown, over: Record<string, unknown> = {}) => ({ block_id: "fig-1", kind, spec, fallback: { text: FALLBACK }, ...over });

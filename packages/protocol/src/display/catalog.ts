@@ -14,7 +14,7 @@ export const DEFAULT_BLOCK_KINDS = ["chart", "kpis", "grid"] as const;
 
 /** The later block kinds (more-blocks.ts): offered only to a client that names them in `run.display.kinds`, so a UI
  *  built before one never receives it. */
-export const MORE_BLOCK_KINDS = ["matrix", "log", "hypotheses", "tree", "sankey", "graph", "scenarios", "wafermap"] as const;
+export const MORE_BLOCK_KINDS = ["matrix", "log", "hypotheses", "tree", "sankey", "graph", "scenarios", "wafermap", "whatif"] as const;
 export type MoreBlockKind = (typeof MORE_BLOCK_KINDS)[number];
 
 /** The block kinds of `harness.v1/1` this engine validates. */

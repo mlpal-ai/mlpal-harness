@@ -17,6 +17,8 @@ import {
   type WafermapSpec,
 } from "./more-blocks.js";
 import { parseShape } from "./shape.js";
+import type { WhatifSpec } from "./whatif.js";
+import { checkWhatif, whatifCost, whatifRows } from "./whatif-checks.js";
 
 /**
  * The checks of the second-wave kinds (more-blocks.ts): what a shape cannot state (ids unique, references that
@@ -364,6 +366,8 @@ export function checkMoreBlockSpec(kind: MoreBlockKind, spec: unknown, path: Pat
         return checkScenarios(spec, path);
       case "wafermap":
         return checkWafermap(spec, path);
+      case "whatif":
+        return checkWhatif(spec, path);
     }
   })();
   const cost = moreBlockCost(kind, checked);
@@ -380,6 +384,7 @@ const COST_HINT: Record<MoreBlockKind, string> = {
   graph: "draw fewer nodes or edges: group the healthy ones",
   scenarios: "compare fewer options",
   wafermap: "send a coarser grid",
+  whatif: "draw fewer points or options, or shorten the expressions",
 };
 
 /** Milliseconds per unit of work, from the renderers' own loops (src/components/display in the web UI): a layered
@@ -414,6 +419,8 @@ export function moreBlockCost(kind: MoreBlockKind, spec: MoreBlockSpec): number 
       return MS.base + (spec as ScenariosSpec).options.length * MORE_LIMITS.scenarioRows * MS.cell;
     case "wafermap":
       return MS.base + (spec as WafermapSpec).dies.length * MS.die;
+    case "whatif":
+      return whatifCost(spec as WhatifSpec);
   }
 }
 
@@ -464,6 +471,8 @@ export function moreBlockRows(kind: MoreBlockKind, spec: MoreBlockSpec): Array<R
       for (const d of w.dies) counts.set(d.bin, (counts.get(d.bin) ?? 0) + 1);
       return w.bins.map((b) => ({ bin: b.label, dies: counts.get(b.id) ?? 0, share: `${Math.round(((counts.get(b.id) ?? 0) / w.dies.length) * 1000) / 10}%` }));
     }
+    case "whatif":
+      return whatifRows(spec as WhatifSpec);
   }
 }
 
