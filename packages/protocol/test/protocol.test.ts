@@ -287,12 +287,25 @@ describe("0.22.4 (SandboxRefusal: the remote sandbox at capacity)", () => {
   });
 });
 
-describe("0.31.0 (SessionSummary.lastEventAt: when a live run last reported; additive)", () => {
+describe("0.32.0 (the viewer on ready, the what-if kind, memory you can see and correct; additive)", () => {
   test("version", () => {
-    expect(HARNESS_PROTOCOL_VERSION).toBe("0.31.0");
-    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.31.0");
+    expect(HARNESS_PROTOCOL_VERSION).toBe("0.32.0");
+    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.32.0");
   });
 
+  test("a serve with capability viewer names the publication's author on ready; anyone else gets no viewer", () => {
+    const capabilities: ServerCapability[] = ["principal", "viewer"];
+    const author = { type: "ready", protocol: "yodex/2", capabilities, viewer: "author" } satisfies ServerMessage;
+    const user = { type: "ready", protocol: "yodex/2", capabilities } satisfies ServerMessage;
+    // @ts-expect-error only the author is ever named
+    const editor: ServerMessage = { type: "ready", protocol: "yodex/2", capabilities, viewer: "editor" };
+    const back = JSON.parse(JSON.stringify([author, user])) as ServerMessage[];
+    expect(back.map((m) => (m.type === "ready" ? m.viewer : null))).toEqual(["author", undefined]);
+    expect(editor.type).toBe("ready");
+  });
+});
+
+describe("0.31.0 (SessionSummary.lastEventAt: when a live run last reported; additive)", () => {
   test("a listed live session may say when its run last reported; an idle one omits it", () => {
     const live: SessionSummary = { sessionId: "s", agentId: "a", status: "running", model: "m", updatedAt: "t", title: "t", live: true, lastEventAt: "2026-12-02T10:05:00.000Z" };
     const idle: SessionSummary = { sessionId: "i", agentId: "a", status: "idle", model: "m", updatedAt: "t", title: "t" };

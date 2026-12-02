@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Protocol 0.32.0: the viewer on `ready`, the what-if kind, memory you can see and correct (additive, 2026-12-02)
+
+One version for three additive changes merged together (next/harness-2026-12-02d):
+
+- `ServerCapability` gains `viewer`; `ready` gains `viewer?: ReadyViewer` (`"author"`). Under `principal`, a serve that
+  verifies the front's signed `X-Harness-Viewer` claim names the publication's author on that connection's `ready`;
+  anyone else gets no `viewer`. A client honours it only beside the capability (an older serve never verified one).
+- Display kind `whatif` (W2-N, `display/whatif.ts`): a model the person changes, with its own expression language
+  (`whatif-expr.ts`), checks (`whatif-checks.ts`), fallback, the engine's prompt rule, example and Show schema; the
+  validate subpath exports the model for a client's one copy.
+- Memory you can see and correct (W2-K, `memory.ts`): capability `memory_trace` (a memory tool's `tool_result` carries
+  `memory`, what the call read, kept or forgot; the engine marks it) and `memory_correct` (`memory_correct` /
+  `memory_corrections`, answered by the serve with its own memory credential).
+- Consumers (yodex serve, the web UI) pin 0.32.0; an older client ignores each one.
+
 ### Protocol 0.31.0: `SessionSummary.lastEventAt` (additive, 2026-12-02)
 
 - `SessionSummary.lastEventAt?: string` (ISO 8601): when the server last relayed an event of the session's live run,

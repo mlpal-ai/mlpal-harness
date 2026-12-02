@@ -76,6 +76,10 @@ export type SessionMemoryMode = "on" | "incognito";
  *  (the default, also on a server without the capability) lists the sessions not archived; `only` the archived ones. */
 export type SessionArchiveFilter = "exclude" | "include" | "only";
 
+/** 0.32.0 (capability "viewer"): who the connection's principal is to the HOP, when the front says so with a signed
+ *  claim. Only the publication's author is named; everyone else is a user and gets no `viewer`. */
+export type ReadyViewer = "author";
+
 /** What a server can do beyond yodex/1. Absent from `ready` on a yodex/1 server. */
 export type ServerCapability =
   | "questions" // question_request / question_response round-trips, parked questions on load_session
@@ -111,6 +115,7 @@ export type ServerCapability =
   | "tools_admin" // tools-admin (T-1, T-3): the owner's MCP servers and plugins (tools-admin.ts); a workspace's own serve only
   | "memory_trace" // W2-K (memory.ts): a memory tool's tool_result carries `memory`, what the call read, kept or forgot
   | "memory_correct" // W2-K (memory.ts): memory_correct / memory_corrections; the serve corrects with its own memory credential
+  | "viewer" // 0.32.0: under "principal", the front's signed X-Harness-Viewer claim is verified and `ready.viewer` names the publication's author
   | "attachment_files"; // 0.29.0: run.blocks' inline images and PDFs are kept in the workspace's uploads/ and the history carries an upload reference (content.ts uploadSourceSchema); the bytes are at attachments/<sha256> beside the page, behind the same cookie
 
 /** 0.22.0: a schedule as a client writes it (SCHEDULES-WIRE.md §1). `cadence`: `every <dur>` | `daily@HH:MM` | a
@@ -652,7 +657,18 @@ export type ClientMessage =
   | MemoryClientMessage;
 
 export type ServerMessage =
-  | { type: "ready"; protocol: string; capabilities?: ServerCapability[]; hop?: string; cwd?: string; /** 0.20.0 */ engine?: EngineInfo }
+  | {
+      type: "ready";
+      protocol: string;
+      capabilities?: ServerCapability[];
+      hop?: string;
+      cwd?: string;
+      /** 0.20.0 */
+      engine?: EngineInfo;
+      /** 0.32.0 (capability "viewer"): this connection's verified principal is the publication's author, on their own
+       *  hosted instance. Absent for anyone else, and from a server without the capability (a client reads it as a user). */
+      viewer?: ReadyViewer;
+    }
   /** `childSessionId` (capability "subagents"): `event` belongs to that sub-agent of `sessionId`
    *  and rides the parent's connection while the child runs. */
   | { type: "event"; sessionId: string; childSessionId?: string; event: EngineEvent }
@@ -909,4 +925,4 @@ export const CLOSE_PRINCIPAL_REFUSED = { code: 4403, reason: "principal refused"
 
 /** This package's version, sent as `ready.engine.harnessProtocol`. Kept equal to package.json
  *  (a test checks). */
-export const HARNESS_PROTOCOL_VERSION = "0.31.0";
+export const HARNESS_PROTOCOL_VERSION = "0.32.0";
