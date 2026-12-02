@@ -35,10 +35,20 @@ export const HOME_LIMITS = {
   concurrency: 2,
 } as const;
 
+/**
+ * `ui.detail`: the most a hosted user of the HOP may choose to see of its work. `summary` is the answer and what needs
+ * them, `steps` adds each step in plain words, `developer` is everything the builder sees. A client caps a hosted user
+ * at `summary` when it is absent; the HOP's own author, and anyone in their own workspace, is never capped.
+ */
+export const HOP_UI_DETAILS = ["summary", "steps", "developer"] as const;
+export type HopUiDetail = (typeof HOP_UI_DETAILS)[number];
+
 /** `ui` as `describe_hop` shows it (`HopView.ui`): what hop.yaml declares, script paths relative to the HOP's directory. */
 export interface HopUiView {
   starters: string[];
   home?: { headline?: string; blocks: Array<{ id: string; title: string; script: string; refresh: string; kind?: HomeBlockKind }> };
+  /** Absent when hop.yaml does not set it. */
+  detail?: HopUiDetail;
 }
 
 /**

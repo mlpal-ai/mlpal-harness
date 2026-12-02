@@ -1,6 +1,6 @@
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { BLOCK_ID, CONTROL, HOME_BLOCK_KINDS, HOME_LIMITS, type HomeBlockKind, type HopUiView } from "@mlpal/harness-protocol";
+import { BLOCK_ID, CONTROL, HOME_BLOCK_KINDS, HOME_LIMITS, HOP_UI_DETAILS, type HomeBlockKind, type HopUiDetail, type HopUiView } from "@mlpal/harness-protocol";
 import { z } from "zod";
 
 /**
@@ -43,6 +43,12 @@ const blockSchema = z
   })
   .strict();
 
+/** `full` is the display spec's first word for `developer`, kept as its alias. */
+const detailSchema = z.preprocess(
+  (v) => (v === "full" ? "developer" : v),
+  z.enum(HOP_UI_DETAILS, { errorMap: () => ({ message: "detail is summary, steps or developer (full is developer): the most a hosted user of this HOP may choose to see" }) }),
+);
+
 export const uiSchema = z
   .object({
     starters: z
@@ -61,6 +67,7 @@ export const uiSchema = z
       })
       .strict()
       .optional(),
+    detail: detailSchema.optional(),
   })
   .strict();
 
@@ -95,6 +102,7 @@ export interface HopUiBlock {
 export interface HopUi {
   starters: string[];
   home?: { headline?: string; blocks: HopUiBlock[] };
+  detail?: HopUiDetail;
 }
 
 /** Whether `abs` is strictly inside `root`, by its text and after links (a path that does not resolve: by its text). */
@@ -156,7 +164,7 @@ export function resolveUi(value: string | UiSection, dir: string, confine: (abs:
     return { id: b.id, title: b.title, script: b.script, scriptPath, refresh: b.refresh, refreshMs: refreshMinutes(b.refresh)! * 60_000, ...(b.kind ? { kind: b.kind } : {}) };
   });
   const headline = section.home?.headline;
-  return { starters: section.starters, ...(blocks ? { home: { ...(headline !== undefined ? { headline } : {}), blocks } } : {}) };
+  return { starters: section.starters, ...(blocks ? { home: { ...(headline !== undefined ? { headline } : {}), blocks } } : {}), ...(section.detail ? { detail: section.detail } : {}) };
 }
 
 /** How a script is started, by extension; any other file is run itself. */
@@ -177,5 +185,6 @@ export function describeUi(ui: HopUi): HopUiView {
     ...(ui.home
       ? { home: { ...(ui.home.headline !== undefined ? { headline: ui.home.headline } : {}), blocks: ui.home.blocks.map((b) => ({ id: b.id, title: b.title, script: b.script, refresh: b.refresh, ...(b.kind ? { kind: b.kind } : {}) })) } }
       : {}),
+    ...(ui.detail ? { detail: ui.detail } : {}),
   };
 }
