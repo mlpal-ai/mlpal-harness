@@ -1,4 +1,5 @@
-import type { Author, ToolAskDetail } from "@mlpal/harness-protocol";
+import type { AnswerScope, AnsweredBy, Author, AskWhy, ToolAskDetail } from "@mlpal/harness-protocol";
+import { alwaysAskWhy, modeWhy, protectedReachWhy, safetyWhy, uncheckedRuleWhy } from "./ask-why";
 import { isReadOnlyShell } from "./readonly-shell";
 import { containmentDeny } from "./containment";
 import { shellCwd } from "../tools/shell-cwd";
@@ -34,12 +35,25 @@ export interface JudgeNote {
   reason: string;
 }
 
+/** U3: a person answered the ask (or a session grant they gave did): the host says so, and the engine records it on the
+ *  call's result (`tool_result.answered`). A judge's or a hook's answer carries none. */
+export interface PersonAnswer {
+  by: AnsweredBy;
+  scope: AnswerScope;
+  principal?: string;
+  /** A denial's reason as the person wrote it; absent when they gave none (the deny's `reason` then has a default). */
+  reason?: string;
+  /** A session grant: what it covers, in words. */
+  covers?: string;
+}
+
 export type Decision =
-  | { behavior: "allow"; judge?: JudgeNote }
-  | { behavior: "deny"; reason: string; source?: DenySource; safetyReason?: SafetyReason; judge?: JudgeNote }
+  | { behavior: "allow"; judge?: JudgeNote; answer?: PersonAnswer }
+  | { behavior: "deny"; reason: string; source?: DenySource; safetyReason?: SafetyReason; judge?: JudgeNote; answer?: PersonAnswer }
   // `safetyReason` marks an ask that came from the §10 envelope edge (vs an ordinary mode prompt),
   // so a headless run can turn it into a NEEDS_APPROVAL terminal instead of a plain denial.
-  | { behavior: "ask"; reason?: string; safetyReason?: SafetyReason };
+  // `why` (U3): the layer that asked, for the person's card.
+  | { behavior: "ask"; reason?: string; safetyReason?: SafetyReason; why?: AskWhy };
 
 export interface PermissionRequest {
   toolName: string;
@@ -120,28 +134,32 @@ export function createPolicy(config: PermissionConfig): CanUseTool {
 
     // A Write/Edit deny the call's redirections cannot be checked against (a non-literal target, an undecomposable
     // line) leaves the call to a human: nothing below may allow it.
-    let unchecked: string | null = null;
+    let unchecked: { rule: string; text: string } | null = null;
     for (const rule of deny) {
       const hit = ruleMatch(rule, req, config.logger);
       if (hit !== null) return { behavior: "deny", reason: `denied by rule "${rule}"${hit ? `: ${hit}` : ""}`, source: "deny_rule" };
-      unchecked ??= uncheckedWriteRule(rule, req);
+      if (unchecked === null) {
+        const text = uncheckedWriteRule(rule, req);
+        if (text !== null) unchecked = { rule, text };
+      }
     }
-    const unlessUnchecked = (d: Decision): Decision => (unchecked !== null && d.behavior === "allow" ? { behavior: "ask", reason: unchecked } : d);
+    const unlessUnchecked = (d: Decision): Decision =>
+      unchecked !== null && d.behavior === "allow" ? { behavior: "ask", reason: unchecked.text, why: uncheckedRuleWhy(config.mode, unchecked.rule, unchecked.text) } : d;
     // A paid call past its threshold is the person's to approve: no envelope allow, allow rule or mode admits it.
     // recon and a read-only run fall through to refuse it as they refuse every change.
-    if (req.alwaysAsk && config.mode !== "recon" && config.readOnlyRun !== true) return { behavior: "ask", reason: req.alwaysAsk };
+    if (req.alwaysAsk && config.mode !== "recon" && config.readOnlyRun !== true) return { behavior: "ask", reason: req.alwaysAsk, why: alwaysAskWhy(config.mode, req.alwaysAsk) };
     // REVIEW-3: a command that could reach the person's keys without naming them is asked in every mode, before the
     // envelope, allow rules or the mode default could run it unasked (safety.ts protectedReachAsk).
     if (req.toolName === "Bash") {
       const reach = protectedReachAsk(String(req.input.command ?? ""), req.cwd !== undefined ? { cwd: shellCwd(req.cwd, req.roots ?? []).cwd } : {});
-      if (reach) return { behavior: "ask", reason: reach };
+      if (reach) return { behavior: "ask", reason: reach, why: protectedReachWhy(config.mode, reach) };
     }
     // The safety envelope decides after the host/user denials (it can never widen them) and before
     // allow rules + the mode default (an in-envelope allow is autonomous, so it bypasses them).
     if (config.safety) {
       const d = config.safety(req);
       if (d?.outcome === "deny") return { behavior: "deny", reason: safetyReasonText(d), source: "safety", safetyReason: d.reason };
-      if (d?.outcome === "park") return { behavior: "ask", reason: safetyReasonText(d), safetyReason: d.reason };
+      if (d?.outcome === "park") return { behavior: "ask", reason: safetyReasonText(d), safetyReason: d.reason, why: safetyWhy(config.mode, d.reason ?? "needs_approval", d.detail) };
       // recon is bypass-immune: an in-envelope allow makes a MUTATIVE action autonomous, and
       // recon exists precisely to refuse those. Fall through so the mode default denies it.
       if (d?.outcome === "allow" && config.mode !== "recon") return unlessUnchecked({ behavior: "allow" });
@@ -187,7 +205,7 @@ export function defaultForMode(mode: PermissionMode, req: PermissionRequest): De
   // A call that is always the person's (Tool.alwaysAsk: a paid action past its threshold) is asked in every mode but
   // recon, which refuses it as it refuses every change. Here as well as in createPolicy, because a host re-runs the
   // mode default on its own (yodex's answerBeforePrompt and Shift+Tab), and no mode may lower this ask.
-  if (req.alwaysAsk) return mode === "recon" ? { behavior: "deny", reason: "recon mode is read-only: changes are blocked", source: "mode" } : { behavior: "ask", reason: req.alwaysAsk };
+  if (req.alwaysAsk) return mode === "recon" ? { behavior: "deny", reason: "recon mode is read-only: changes are blocked", source: "mode" } : { behavior: "ask", reason: req.alwaysAsk, why: alwaysAskWhy(mode, req.alwaysAsk) };
   // A memory claim is not a change to the estate (memory v6 E5): every mode admits it the way it
   // admits a read. "recon never touches the estate" stays exact — Bash/Edit/infra remain blocked.
   const ungated = req.readOnly || req.isMemory === true;
@@ -201,13 +219,13 @@ export function defaultForMode(mode: PermissionMode, req: PermissionRequest): De
       // change anything, and MCP/web, still ask — that's where irreversible damage lives.
       if (ungated || req.isEdit) return { behavior: "allow" };
       if (req.toolName === "Bash" && typeof req.input.command === "string" && isReadOnlyShell(req.input.command)) return { behavior: "allow" };
-      return { behavior: "ask" };
+      return { behavior: "ask", why: modeWhy(mode) };
     case "recon":
       return ungated
         ? { behavior: "allow" }
         : { behavior: "deny", reason: "recon mode is read-only: changes are blocked", source: "mode" };
     default: // manual
-      return ungated ? { behavior: "allow" } : { behavior: "ask" };
+      return ungated ? { behavior: "allow" } : { behavior: "ask", why: modeWhy(mode) };
   }
 }
 
