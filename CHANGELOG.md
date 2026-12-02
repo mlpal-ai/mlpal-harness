@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### approval-card: every ask says why, and a person's answer is on record (U3, 2026-12-02)
+
+- Protocol, additive (`approval.ts`): `AskWhy {cause, mode?, rule?, safetyReason?, hook?, judge?, text, detail?}`, one
+  cause per cascade layer that asks (`mode`, `always_ask`, `protected_reach`, `unchecked_rule`, `safety`,
+  `no_verdict`); `AnswerScope` (`once | session`); `AskAnswered {decision, by, scope, principal?, at, reason?, covers?,
+  why?}`.
+- `permission_request` gains `why`, `offers` and `grantCovers`; `permission_response` gains `scope`;
+  `PendingApproval` and `result.pendingApproval` gain `why`; `tool_result` gains `answered`.
+- The policy sets `why` on every ask it makes (`Decision.ask.why`); the loop hands it to the answerer
+  (`AskContext.why`), keeps it on a park, and records a person's answer on the call's result when the host marks the
+  decision as theirs (`Decision.answer`). A judge's, a hook's or a rule's answer records none.
+- `approve()` takes `principal`, recorded on the answer.
+
 ### engine-media: an image asks only for money (2026-11-29)
 
 - GenerateImage asks a person only when its estimated cost is over the HOP's threshold (`budgets.imageAskOverCu`)

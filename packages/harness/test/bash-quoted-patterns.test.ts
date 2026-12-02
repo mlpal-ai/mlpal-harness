@@ -91,7 +91,7 @@ describe("allow rules with quotes (R19): only the command written identically", 
   ];
   for (const [rule, command] of asks) {
     test(`${rule} asks for ${command}`, async () => {
-      expect(await decide("manual", { allow: [rule] }, command)).toEqual({ behavior: "ask" });
+      expect(await decide("manual", { allow: [rule] }, command)).toMatchObject({ behavior: "ask", why: { cause: "mode" } });
     });
   }
 
@@ -115,12 +115,12 @@ describe("allow rules with quotes (R19): only the command written identically", 
     ];
     for (const command of same) expect([command, await decide("manual", { allow: [`Bash(${command})`] }, command)]).toEqual([command, { behavior: "allow" }]);
     expect(await decide("manual", { allow: [`Bash(rm  -rf   "$PWD/dist")`] }, ` rm -rf\t"$PWD/dist" `)).toEqual({ behavior: "allow" });
-    expect(await decide("cruise", { allow: [`Bash(${PROBE})`] }, "python3 -c 'import os'")).toEqual({ behavior: "ask" });
+    expect(await decide("cruise", { allow: [`Bash(${PROBE})`] }, "python3 -c 'import os'")).toMatchObject({ behavior: "ask", why: { cause: "mode" } });
   });
 
   test("a quoted allow never covers a line that runs more than the one command, however it is written", async () => {
     for (const command of [`echo "$(rm -rf x)"`, "echo 'a' && rm x", "echo 'a' | sh", "echo 'a' > out.txt", "echo 'a'\nrm x"]) {
-      expect([command, await decide("manual", { allow: [`Bash(${command})`] }, command)]).toEqual([command, { behavior: "ask" }]);
+      expect([command, await decide("manual", { allow: [`Bash(${command})`] }, command)]).toEqual([command, expect.objectContaining({ behavior: "ask", why: expect.objectContaining({ cause: "mode" }) })]);
     }
   });
 
@@ -136,8 +136,8 @@ describe("allow rules with quotes (R19): only the command written identically", 
       ["Bash(uname   -a)", "uname -a"],
     ];
     for (const [rule, command] of allows) expect([rule, command, await decide("manual", { allow: [rule] }, command)]).toEqual([rule, command, { behavior: "allow" }]);
-    expect(await decide("manual", { allow: ["Bash(git commit -m *)"] }, "git push")).toEqual({ behavior: "ask" });
-    expect(await decide("manual", { allow: ["Bash(echo a?b)"] }, "echo axb")).toEqual({ behavior: "ask" }); // `?` was never a rule wildcard
+    expect(await decide("manual", { allow: ["Bash(git commit -m *)"] }, "git push")).toMatchObject({ behavior: "ask", why: { cause: "mode" } });
+    expect(await decide("manual", { allow: ["Bash(echo a?b)"] }, "echo axb")).toMatchObject({ behavior: "ask", why: { cause: "mode" } }); // `?` was never a rule wildcard
   });
 
   test("a readOnly class reads the same way", () => {

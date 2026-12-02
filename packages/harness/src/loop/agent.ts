@@ -1,6 +1,8 @@
 import { stripAbuseMarker } from "./abuse-marker";
 import {
   addUsage,
+  type AskAnswered,
+  type AskWhy,
   type AssistantEvent,
   type Author,
   type ModelFallbackEvent,
@@ -43,6 +45,7 @@ import { stripInvisible } from "../input/sanitize";
 import { type Metrics, noopMetrics } from "../obs/metrics";
 import { type CanUseTool, canonicalInput, type Decision, filePathOf, type PermissionRequest, undeclaredArgs } from "../permission/engine";
 import { isReadOnlyShell } from "../permission/readonly-shell";
+import { noVerdictWhy } from "../permission/ask-why";
 import type { SafetyReason } from "../permission/safety-envelope";
 import type { Effort } from "../gateway/client";
 import type { InboxConsume, Store } from "../store/types";
@@ -310,6 +313,22 @@ function now(): string {
   return new Date().toISOString();
 }
 
+/** A person's answer to a park (`approve`): `principal` is who answered, when the host verified one (U3). */
+export interface ApprovalAnswer {
+  decision: "allow" | "deny";
+  reason?: string;
+  parkId: string;
+  principal?: string;
+}
+
+/** A call's permission, resolved: the decision, how it was reached, the detail a person was shown, and their answer. */
+interface Resolved {
+  decision: Decision;
+  via: DecisionVia;
+  shown?: ToolAskDetail;
+  answered?: AskAnswered;
+}
+
 /** How an attempt's effective decision was reached: straight from the policy, from the interactive
  *  answerer, or from the headless resolution of an ask (parked at the §10 edge, or refused). */
 export type DecisionVia = "policy" | "interactive" | "headless_park" | "headless_refused" | "tool";
@@ -318,6 +337,8 @@ export type DecisionVia = "policy" | "interactive" | "headless_park" | "headless
 export interface AskContext {
   reason?: string;
   safetyReason?: SafetyReason;
+  /** U3: why the policy asked (the layer that asked, its mode and rule), for the person's card. */
+  why?: AskWhy;
   /** A PreToolUse policy hook got no verdict from its model on this call (`reason` names it): its rule was never
    *  checked, so the ask is the person's (`personOnlyAsk`). */
   noVerdict?: HookNoVerdict;
@@ -361,8 +382,16 @@ function undecidedOf(results: HookResult[]): UndecidedCheck | undefined {
  *  check's reason, a deny stands. */
 function withUndecided(d: Decision, u: UndecidedCheck | undefined): Decision {
   if (!u || d.behavior === "deny") return d;
-  if (d.behavior === "allow") return { behavior: "ask", reason: u.text };
-  return { ...d, reason: d.reason ? `${d.reason}; ${u.text}` : u.text };
+  if (d.behavior === "allow") return { behavior: "ask", reason: u.text, why: noVerdictWhy(u.noVerdict.hook, u.text) };
+  // the unchecked rule is why the person is asked, whatever else asked too: it alone makes the ask theirs
+  return { ...d, reason: d.reason ? `${d.reason}; ${u.text}` : u.text, why: noVerdictWhy(u.noVerdict.hook, u.text, d.why?.mode) };
+}
+
+/** U3: the record of a person's answer (or their session grant's) to a call's ask, for its tool_result. */
+function answeredRecord(decision: Decision, why: AskWhy | undefined): AskAnswered | undefined {
+  if (decision.behavior === "ask" || !decision.answer) return undefined;
+  const { by, scope, principal, reason, covers } = decision.answer;
+  return { decision: decision.behavior, by, scope, ...(principal ? { principal } : {}), at: now(), ...(decision.behavior === "deny" && reason ? { reason } : {}), ...(covers ? { covers } : {}), ...(why ? { why } : {}) };
 }
 
 /** Thrown from the permission gate when a headless run hits the §10 approval edge, so the run
@@ -377,6 +406,8 @@ class SafetyParkSignal extends Error {
     readonly shown: { toolName: string; args?: string },
     /** Held because a policy check reached no verdict: the mark and its words go on the approval card. */
     readonly undecided?: { noVerdict: HookNoVerdict; detail: string },
+    /** U3: why the call was put to a person, for the park's card. */
+    readonly why?: AskWhy,
   ) {
     super("safety approval edge (headless park)");
     this.name = "SafetyParkSignal";
@@ -427,6 +458,7 @@ interface HeldDecision {
   index: number;
   decision: Decision;
   command: string;
+  why?: AskWhy;
 }
 
 function duplicateRefusal(tu: ToolUseBlock): ToolResultEvent {
@@ -526,6 +558,8 @@ export interface HeldCall {
   turn: ConversationEntry[];
   /** The park's result: its index in the entries given. */
   resultAt: number;
+  /** U3: why the park put the call to a person (`pendingApproval.why`), for the answer's record. */
+  why?: AskWhy;
 }
 
 /** The call held by the park the last turn ended at: the one at the position its result names
@@ -548,7 +582,7 @@ export function heldCall(entries: ConversationEntry[]): HeldCall | undefined {
   const held = matches.length === 1 ? matches[0]! : undefined;
   if (!held || !asst) return undefined;
   if (duplicateIds(asst.content.filter((b): b is ToolUseBlock => b.type === "tool_use")).has(held.tu.id)) return undefined;
-  return { toolUse: held.tu, at: held.at, command: want.command, parkId: entries[at]!.uuid, turn, resultAt: at };
+  return { toolUse: held.tu, at: held.at, command: want.command, parkId: entries[at]!.uuid, turn, resultAt: at, ...(want.why ? { why: want.why } : {}) };
 }
 
 /** The held call an approval can still settle: the park's call, with nothing after the park that moved the turn on
@@ -1704,7 +1738,7 @@ export class AgentSession {
         outcome = "needs_approval";
         log.info("run parked for approval", { reason: e.reason });
         metrics.increment("agent.needs_approval", 1, { reason: e.reason });
-        parent = yield* this.finish("needs_approval", turns, totalUsage, parent, { command: e.command, reason: e.reason, toolUseId: e.call.toolUseId, index: e.call.index, ...e.shown, ...(e.undecided ?? {}) });
+        parent = yield* this.finish("needs_approval", turns, totalUsage, parent, { command: e.command, reason: e.reason, toolUseId: e.call.toolUseId, index: e.call.index, ...e.shown, ...(e.undecided ?? {}), ...(e.why ? { why: e.why } : {}) });
       } else {
         // A call outside the turn's own model call (the compaction summary) met the same gateway refusal: the run ends
         // as the same typed error. The turn's own call never reaches here typed: it ended above.
@@ -2156,19 +2190,21 @@ export class AgentSession {
    * `parkId` names the park the person answered (`HeldCall.parkId`); another park held by now, or none, is
    * NoHeldCallError and nothing is written.
    */
-  approve(d: { decision: "allow" | "deny"; reason?: string; parkId: string }): AsyncGenerator<EngineEvent, void, void> {
+  approve(d: ApprovalAnswer): AsyncGenerator<EngineEvent, void, void> {
     return this.holdingLive(this.approveTurn(d));
   }
 
-  private async *approveTurn(d: { decision: "allow" | "deny"; reason?: string; parkId: string }): AsyncGenerator<EngineEvent, void, void> {
+  private async *approveTurn(d: ApprovalAnswer): AsyncGenerator<EngineEvent, void, void> {
     const all = effectiveEntries(await this.store.conversation.read(this.cfg.sessionId));
     const held = heldCall(all);
     if (!held || movesTurn(all.slice(held.resultAt + 1))) throw new NoHeldCallError(this.cfg.sessionId);
     if (d.parkId !== held.parkId) throw new NoHeldCallError(this.cfg.sessionId, d.parkId);
-    const decision: Decision = d.decision === "allow" ? { behavior: "allow" } : { behavior: "deny", reason: d.reason ?? "declined by the user" };
+    // U3: a person's answer, recorded on the call's result (who, and the reason they gave)
+    const answer = { by: "person" as const, scope: "once" as const, ...(d.principal ? { principal: d.principal } : {}), ...(d.decision === "deny" && d.reason ? { reason: d.reason } : {}) };
+    const decision: Decision = d.decision === "allow" ? { behavior: "allow", answer } : { behavior: "deny", reason: d.reason ?? "declined by the user", answer };
     (this.cfg.logger ?? silentLogger).info("approval settles the held call", { sessionId: this.cfg.sessionId, parkId: held.parkId, toolUseId: held.toolUse.id, index: held.at.index, tool: held.toolUse.name, decision: d.decision });
     (this.cfg.metrics ?? noopMetrics).increment("agent.approvals", 1, { decision: d.decision });
-    yield* this.continueTurn([...held.turn, ...all.slice(held.resultAt + 1)], emptyUsage(), { index: held.at.index, decision, command: held.command });
+    yield* this.continueTurn([...held.turn, ...all.slice(held.resultAt + 1)], emptyUsage(), { index: held.at.index, decision, command: held.command, ...(held.why ? { why: held.why } : {}) });
   }
 
   /** The turn after a resume or an approval: its unanswered calls settled first (`decided` is the person's answer to
@@ -2347,7 +2383,7 @@ export class AgentSession {
     // a preflight that already asked the gateway is reused, so the card makes no second request
     const preflighted = pre?.refined && askDetail ? askDetail : undefined;
     const refine = preflighted ? async () => preflighted : tool?.resolveAskDetail ? (d: ToolAskDetail) => tool.resolveAskDetail!(input, d, cfg.signal) : undefined;
-    const { decision, via, shown: shownDetail } = approved ? await this.resolveDecided(permReq, approved.decision) : await this.resolve(permReq, at, callReadOnly ? undefined : undecided, refine);
+    const { decision, via, shown: shownDetail, answered } = approved ? await this.resolveDecided(permReq, approved.decision, approved.why) : await this.resolve(permReq, at, callReadOnly ? undefined : undecided, refine);
     const toolStartMs = Date.now();
 
     let raw: string | ToolResultBlocks;
@@ -2425,20 +2461,23 @@ export class AgentSession {
       ...(diff ? { diff: diffStat(diff) } : {}),
     });
 
-    return make(shown, isError, blocks, diff, decision, refusal, sandboxRefusal, display);
+    const result = make(shown, isError, blocks, diff, decision, refusal, sandboxRefusal, display);
+    return answered ? { ...result, answered } : result;
   }
 
   /** D-48: the person's answer to this exact call stands in for its ask, never for a policy denial: a rule that denies
    *  the call now (tightened since the park) still wins. */
-  private async resolveDecided(req: PermissionRequest, decided: Decision): Promise<{ decision: Decision; via: DecisionVia; shown?: ToolAskDetail }> {
+  private async resolveDecided(req: PermissionRequest, decided: Decision, why?: AskWhy): Promise<Resolved> {
     const d = await this.cfg.canUseTool(req);
     if (d.behavior === "deny") return { decision: this.observed(req, d, "policy"), via: "policy" };
-    return { decision: decided.behavior === "deny" ? this.observed(req, decided, "interactive") : decided, via: "interactive" };
+    // the park's own reason is why the person was asked; the policy's ask now is the same layer, re-read
+    const record = answeredRecord(decided, why ?? (d.behavior === "ask" ? d.why : undefined));
+    return { decision: decided.behavior === "deny" ? this.observed(req, decided, "interactive") : decided, via: "interactive", ...(record ? { answered: record } : {}) };
   }
 
   /** Resolve the permission decision. Denials and parks are observed here; an ALLOW is observed by
    *  the caller after the tool ran, so a tool-boundary refusal can turn it into the effective deny. */
-  private async resolve(req: PermissionRequest, call: CallAt, undecided?: UndecidedCheck, refine?: (d: ToolAskDetail) => Promise<ToolAskDetail>): Promise<{ decision: Decision; via: DecisionVia; shown?: ToolAskDetail }> {
+  private async resolve(req: PermissionRequest, call: CallAt, undecided?: UndecidedCheck, refine?: (d: ToolAskDetail) => Promise<ToolAskDetail>): Promise<Resolved> {
     const d = withUndecided(await this.cfg.canUseTool(req), undecided);
     if (d.behavior !== "ask") return { decision: d.behavior === "allow" ? d : this.observed(req, d, "policy"), via: "policy" };
     // The turn was cancelled while the check ran (it stops with the session): nobody is asked about a cancelled turn.
@@ -2470,6 +2509,7 @@ export class AgentSession {
       const answered = await this.cfg.onAsk(req, {
         reason: d.reason,
         safetyReason: d.safetyReason,
+        ...(d.why ? { why: d.why } : {}),
         toolUseId: call.toolUseId,
         sessionId: this.cfg.sessionId,
         stamp: this.stamp(),
@@ -2480,7 +2520,8 @@ export class AgentSession {
         ...(pull ? { resolveAskDetail: pull } : {}),
       });
       if (answered) {
-        return { decision: answered.behavior === "allow" ? answered : this.observed(req, answered, "interactive"), via: "interactive", ...(shown ? { shown } : {}) };
+        const record = answeredRecord(answered, d.why);
+        return { decision: answered.behavior === "allow" ? answered : this.observed(req, answered, "interactive"), via: "interactive", ...(shown ? { shown } : {}), ...(record ? { answered: record } : {}) };
       }
     }
     // A §10 safety edge with no interactive answerer (with `every_ask`, any ask): park the whole run
@@ -2488,7 +2529,7 @@ export class AgentSession {
     // proceed past the edge.
     if (((d.safetyReason || req.alwaysAsk) && this.cfg.parkHeadless) || this.cfg.parkHeadless === "every_ask") {
       this.observed(req, d, "headless_park");
-      throw new SafetyParkSignal(parkCommand(req.input), d.safetyReason ?? "approval_required", call, parkedCall(req), undecided ? { noVerdict: undecided.noVerdict, detail: undecided.text } : undefined);
+      throw new SafetyParkSignal(parkCommand(req.input), d.safetyReason ?? "approval_required", call, parkedCall(req), undecided ? { noVerdict: undecided.noVerdict, detail: undecided.text } : undefined, d.why);
     }
     return {
       decision: this.observed(req, { behavior: "deny", reason: `approval required but running non-interactively${undecided ? `: ${undecided.text}` : ""}`, source: "mode" }, "headless_refused"),
