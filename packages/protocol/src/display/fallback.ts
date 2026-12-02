@@ -2,7 +2,9 @@ import { z } from "zod";
 import { blockRows } from "./blocks.js";
 import type { BlockSpec, GridSpec } from "./block-schemas.js";
 import { parseShape } from "./shape.js";
-import { DISPLAY_LIMITS, isBlockKind, type BlockKind } from "./catalog.js";
+import { DISPLAY_LIMITS, isMoreBlockKind, type BlockKind } from "./catalog.js";
+import { moreBlockTableNotes } from "./more-checks.js";
+import type { MoreBlockSpec } from "./more-blocks.js";
 import { attempt, fail, notice } from "./errors.js";
 import { CONTROL, CONTROL_ALL, defuseReferences } from "./fields.js";
 
@@ -36,6 +38,9 @@ export type FallbackInput = z.infer<typeof fallbackInputSchema>;
 type Path = ReadonlyArray<string | number>;
 
 const REFERENCE_ONLY = /^(see|shown|as shown)\b/i;
+/** The kinds whose fallback states at least one number: what they show is numbers. A log, a tree, hypotheses or a
+ *  network may be all words. */
+const NUMERIC_KINDS: ReadonlySet<string> = new Set(["chart", "kpis", "grid", "sankey", "wafermap"]);
 /** Anything that could open HTML: a tag (whatever follows its name), a closing tag, a comment, CDATA, a processing
  *  instruction, an autolink. */
 const HTML = /<[A-Za-z!/?]/;
@@ -108,7 +113,7 @@ export function checkFallbackText(input: FallbackInput, kind: unknown, path: Pat
   if (chars > DISPLAY_LIMITS.fallbackMaxChars) fail("FALLBACK_TOO_LONG", at, `${chars} characters; a fallback is at most ${DISPLAY_LIMITS.fallbackMaxChars}`, "keep the conclusion and key numbers; ask for a table with fallback.table instead of writing one");
   if (opts.minChars !== false && chars < DISPLAY_LIMITS.fallbackMinChars) fail("FALLBACK_UNINFORMATIVE", at, `${chars} characters; a fallback is at least ${DISPLAY_LIMITS.fallbackMinChars}`, "a person who cannot see the block reads only this: state the conclusion and the key numbers");
   if (REFERENCE_ONLY.test(text)) fail("FALLBACK_UNINFORMATIVE", at, "the fallback only points at the block", "say what the block shows, not where to look");
-  if (typeof kind === "string" && isBlockKind(kind) && !/\d/.test(text)) fail("FALLBACK_UNINFORMATIVE", at, `a ${kind} fallback states at least one number`, "give the key numbers the block shows");
+  if (typeof kind === "string" && NUMERIC_KINDS.has(kind) && !/\d/.test(text)) fail("FALLBACK_UNINFORMATIVE", at, `a ${kind} fallback states at least one number`, "give the key numbers the block shows");
   if (HTML.test(text)) fail("VALIDATION_FAILED", at, "the fallback is plain markdown: no HTML, no autolinks", 'write "less than" for a bare <, and links as [text](https://...)');
   if (IMAGE.test(text)) fail("VALIDATION_FAILED", at, "the fallback is plain markdown: no images", "describe what the image would show");
   if (FENCE.test(text)) fail("VALIDATION_FAILED", at, "the fallback is plain markdown: no code fences");
@@ -155,5 +160,6 @@ export function completeFallback(input: FallbackInput, kind: BlockKind, spec: Bl
     ...shown.map((r) => `| ${columns.map((c) => cell(r(c))).join(" | ")} |`),
   ];
   const more = rows.length - shown.length;
-  return `${input.text}\n\n${lines.join("\n")}${more > 0 ? `\n\n${more} more row${more === 1 ? "" : "s"} not shown.` : ""}`;
+  const notes = isMoreBlockKind(kind) ? moreBlockTableNotes(kind, spec as MoreBlockSpec).map(cell) : [];
+  return `${input.text}\n\n${lines.join("\n")}${more > 0 ? `\n\n${more} more row${more === 1 ? "" : "s"} not shown.` : ""}${notes.length ? `\n\n${notes.join("  \n")}` : ""}`;
 }

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { DISPLAY_LIMITS } from "./catalog.js";
 import { plainText } from "./fields.js";
+import type { MoreBlockSpec } from "./more-blocks.js";
 
 /**
  * The first-wave block specs of `harness.v1/1` as zod shapes (DISPLAY-PROTOCOL-v0 §5.1): what the envelope schema
@@ -59,4 +60,4 @@ export const gridSpecSchema = z
   .strict();
 export type GridSpec = z.infer<typeof gridSpecSchema>;
 
-export type BlockSpec = ChartSpec | KpisSpec | GridSpec;
+export type BlockSpec = ChartSpec | KpisSpec | GridSpec | MoreBlockSpec;

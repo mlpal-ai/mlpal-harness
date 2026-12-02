@@ -1,9 +1,9 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  BLOCK_KINDS,
   checkShowInput,
   DISPLAY_CATALOG,
+  HOME_BLOCK_KINDS,
   HOME_LIMITS,
   isBlockKind,
   type BlockDisplay,
@@ -20,7 +20,7 @@ import { type Metrics, noopMetrics } from "../obs/metrics";
 import type { HopUi, HopUiBlock } from "../profile/ui";
 import type { HomeScriptRunner } from "./home-script";
 
-const HOME_KINDS: ReadonlySet<DisplayKind> = new Set(BLOCK_KINDS);
+const HOME_KINDS: ReadonlySet<DisplayKind> = new Set(HOME_BLOCK_KINDS);
 
 /**
  * W3-1: the HOP-shaped home (WAVE-3-HOP-SHAPED-HOME §3). `get` answers the cached view at once and refreshes, in the
@@ -83,7 +83,7 @@ export function checkHomeOutput(block: Pick<HopUiBlock, "id" | "title" | "kind">
     return { ok: false, error: "invalid_block", detail: `${e.code}${e.path ? ` at ${e.path}` : ""}: ${e.message}${e.hint ? ` (${e.hint})` : ""}`, faults: check.errors, ...(check.fallback ? { fallback: check.fallback } : {}) };
   }
   const s = check.show;
-  if (!isBlockKind(s.kind)) return { ok: false, error: "invalid_block", detail: `KIND_NOT_ALLOWED: a home block is ${BLOCK_KINDS.join(", ")}` };
+  if (!isBlockKind(s.kind)) return { ok: false, error: "invalid_block", detail: `KIND_NOT_ALLOWED: a home block is ${HOME_BLOCK_KINDS.join(", ")}` };
   if (block.kind && s.kind !== block.kind) return { ok: false, error: "kind_mismatch", detail: `the block declares kind ${block.kind} and the script printed ${s.kind}` };
   return { ok: true, kind: s.kind, spec: s.spec as BlockDisplay["spec"], fallback: s.fallback, ...(s.as_of ? { as_of: s.as_of } : {}), ...(s.notices ? { notices: s.notices } : {}) };
 }

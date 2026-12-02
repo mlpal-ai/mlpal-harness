@@ -27,7 +27,7 @@ describe("display contract: a client that says nothing about display", () => {
     ["text and file only (the terminal)", base],
     ["text only", { ...base, levels: ["text"] }],
     ["blocks, but not from catalog harness.v1/1", { ...base, client: "web", levels: ["text", "block"], catalogs: ["other.v9/1"] }],
-    ["blocks, but none of this catalog's kinds", { ...base, client: "web", levels: ["text", "block"], catalogs: ["harness.v1/1"], kinds: ["sankey"] }],
+    ["blocks, but none of this catalog's kinds", { ...base, client: "web", levels: ["text", "block"], catalogs: ["harness.v1/1"], kinds: ["flame_graph"] }],
   ];
   for (const [name, caps] of clients) {
     test(`a client that declares ${name} sees the same: no Show, the host's prompt, the same events`, async () => {

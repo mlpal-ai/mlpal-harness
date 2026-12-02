@@ -5,7 +5,7 @@ import { checkMediaSpec, mediaFallback, type MediaFactsMap } from "./media.js";
 import type { MediaSpec } from "./media-schemas.js";
 import { parseShape } from "./shape.js";
 import { checkBounds } from "./bounds.js";
-import { BLOCK_ID, BLOCK_KINDS, DISPLAY_LIMITS, HOST_OWNED_KINDS, isBlockKind, isMediaKind, MEDIA_KINDS, type DisplayKind } from "./catalog.js";
+import { BLOCK_ID, BLOCK_KINDS, DEFAULT_BLOCK_KINDS, DISPLAY_LIMITS, HOST_OWNED_KINDS, isBlockKind, isMediaKind, MEDIA_KINDS, type DisplayKind } from "./catalog.js";
 import { placementSchema, noteInputSchema, type NoteInput, type Placement } from "./envelope.js";
 import { asDisplayError, attempt, collectFaults, fail, report, type DisplayError } from "./errors.js";
 import { checkFallbackText, completeFallback, fallbackInputSchema, parseFallbackShape } from "./fallback.js";
@@ -27,7 +27,7 @@ export const showInputSchema = z
       .string()
       .regex(BLOCK_ID)
       .describe("lowercase id for this block, unique in the session (fig-1, stock-by-dc); Show it again with the same id to replace it"),
-    kind: z.enum(BLOCK_KINDS).describe("kpis: 2 to 6 headline numbers; grid: rows to scan or sort; chart: a trend or a comparison"),
+    kind: z.enum(DEFAULT_BLOCK_KINDS).describe("kpis: 2 to 6 headline numbers; grid: rows to scan or sort; chart: a trend or a comparison"),
     spec: z.unknown().describe("the block's spec, an object; your instructions give each kind's smallest one"),
     fallback: fallbackInputSchema.describe(
       "REQUIRED. text: the conclusion and the key numbers in plain markdown (40 to 8,000 characters, no HTML, images or code fences), all a person who cannot see the block reads. table: {from: \"rows\"} adds a grid's or chart's rows",
@@ -44,6 +44,7 @@ export const showInputSchema = z
     as_of: z.string().datetime({ offset: true }).optional().describe("when the data was true, ISO 8601"),
     placement: placementSchema.optional().describe("where: the thread (default) or the canvas beside it"),
     notes: z.array(noteInputSchema).max(DISPLAY_LIMITS.notes).optional().describe("sources, assumptions and caveats, shown under the block"),
+    simulated: z.literal(true).optional().describe("true when the data is simulated or invented (simulated prices, a test run): the block is framed as simulated"),
   })
   .strict();
 
@@ -60,6 +61,7 @@ export interface ValidShow {
   as_of?: string;
   placement?: Placement;
   notes?: NoteInput[];
+  simulated?: true;
   /** What the check normalised instead of refusing (a table column left out, a row_key taken from row_id): one line
    *  each, for the model. */
   notices?: string[];
@@ -109,7 +111,8 @@ export function checkShowInput(raw: unknown, opts: ShowCheckOptions = {}): ShowC
     const shape = given ? attempt(() => parseFallbackShape(raw.fallback, ["fallback"])) : undefined;
     if (media && shape?.table) report("VALIDATION_FAILED", ["fallback", "table"], "a media block has no rows to tabulate", "describe what it shows in the text");
     const fb = shape ? attempt(() => checkFallbackText(shape, raw.kind, ["fallback"], { minChars: !media })) : undefined;
-    fallback = fb?.text;
+    // a simulated block's text says so even while the model repairs the rest
+    fallback = fb && raw.simulated === true ? saysSimulated(fb.text) : fb?.text;
     // Fatal: nothing below may walk an unbounded input.
     checkBounds(raw, []);
     const bytes = utf8.encode(JSON.stringify(raw)).length;
@@ -123,12 +126,12 @@ export function checkShowInput(raw: unknown, opts: ShowCheckOptions = {}): ShowC
       if ((given && !fb) || !input || !spec) return undefined;
       return withOptional(input, { block_id: input.block_id, kind, spec, fallback: mediaFallback(kind, spec, fb?.text) });
     }
-    const spec = kind && Object.hasOwn(raw, "spec") ? attempt(() => checkBlockSpec(kind, raw.spec, ["spec"], opts.marks ? { marks: opts.marks } : {})) : undefined;
+    const spec = kind && Object.hasOwn(raw, "spec") ? attempt(() => checkBlockSpec(kind, raw.spec, ["spec"], { model: true, ...(opts.marks ? { marks: opts.marks } : {}) })) : undefined;
     // the table is checked against the rows even when the text itself was refused, so both faults come together
     const tabled = fb ?? shape;
     const complete = tabled && kind && spec ? attempt(() => completeFallback(tabled, kind, spec, ["fallback"])) : undefined;
     if (!fb || !input || !kind || !spec || complete === undefined) return undefined;
-    return withOptional(input, { block_id: input.block_id, kind, spec, fallback: complete });
+    return withOptional(input, { block_id: input.block_id, kind, spec, fallback: input.simulated ? saysSimulated(complete) : complete });
   });
   if (r.errors.length === 0 && r.value) return { ok: true, show: r.notices.length ? { ...r.value, notices: r.notices } : r.value };
   // A refusal, or (typed VALIDATION_INTERNAL) anything else the checks threw: never an exception for the caller.
@@ -138,10 +141,17 @@ export function checkShowInput(raw: unknown, opts: ShowCheckOptions = {}): ShowC
 
 /** The optional fields the input carried, beside the required ones. */
 function withOptional(input: z.infer<typeof otherFieldsSchema>, required: Pick<ValidShow, "block_id" | "kind" | "spec" | "fallback">): ValidShow {
-  const { title, caption, sources, as_of, placement, notes } = input;
-  const optional = { title, caption, sources, as_of, placement, notes };
+  const { title, caption, sources, as_of, placement, notes, simulated } = input;
+  const optional = { title, caption, sources, as_of, placement, notes, simulated };
   for (const k of Object.keys(optional) as Array<keyof typeof optional>) if (optional[k] === undefined) delete optional[k];
   return { ...required, ...optional };
+}
+
+/** A simulated block's fallback says so, wherever it is read (a terminal, an e-mail): the engine adds the words when
+ *  the model's text does not have them. */
+export const SIMULATED_LINE = "Simulated data, not real.";
+function saysSimulated(fallback: string): string {
+  return /\bsimulat/i.test(fallback) ? fallback : `${SIMULATED_LINE}\n\n${fallback}`;
 }
 
 function checkKind(kind: unknown, opts: ShowCheckOptions): DisplayKind {
@@ -149,8 +159,8 @@ function checkKind(kind: unknown, opts: ShowCheckOptions): DisplayKind {
   if (typeof kind !== "string") fail("VALIDATION_FAILED", ["kind"], "kind names the block kind", `kinds: ${known}`);
   if (HOST_OWNED_KINDS.has(kind)) fail("HOST_OWNED_KIND", ["kind"], `${kind} blocks are drawn by the host, never by Show`, kind === "approval" ? "call the tool that needs approval; the host asks the person" : undefined);
   if (!isBlockKind(kind) && !isMediaKind(kind)) fail("KIND_UNKNOWN", ["kind"], `"${kind}" is not a kind of this catalog`, `kinds: ${known}`);
-  // a media kind is drawn only by a client that names it (absent `kinds` means the wave-1 kinds)
-  const allowed = opts.kinds ? opts.kinds.has(kind) : isBlockKind(kind);
-  if (!allowed) fail("KIND_NOT_ALLOWED", ["kind"], `this client does not draw ${kind} blocks`, `it draws: ${[...(opts.kinds ?? BLOCK_KINDS)].join(", ") || "none"}`);
+  // a media or later block kind is drawn only by a client that names it (absent `kinds` means the wave-1 kinds)
+  const allowed = opts.kinds ? opts.kinds.has(kind) : (DEFAULT_BLOCK_KINDS as readonly string[]).includes(kind);
+  if (!allowed) fail("KIND_NOT_ALLOWED", ["kind"], `this client does not draw ${kind} blocks`, `it draws: ${[...(opts.kinds ?? DEFAULT_BLOCK_KINDS)].join(", ") || "none"}`);
   return kind;
 }

@@ -9,8 +9,16 @@ export type DisplayLevel = (typeof DISPLAY_LEVELS)[number];
 /** The catalog version this engine validates against. */
 export const DISPLAY_CATALOG = "harness.v1/1";
 
-/** The block kinds of `harness.v1/1` this engine validates (wave 1, §5.1; `log` and `files` follow). */
-export const BLOCK_KINDS = ["chart", "kpis", "grid"] as const;
+/** The first-wave block kinds (§5.1): what a client that names no kinds is offered. */
+export const DEFAULT_BLOCK_KINDS = ["chart", "kpis", "grid"] as const;
+
+/** The later block kinds (more-blocks.ts): offered only to a client that names them in `run.display.kinds`, so a UI
+ *  built before one never receives it. */
+export const MORE_BLOCK_KINDS = ["matrix", "log", "hypotheses", "tree", "sankey", "graph", "scenarios", "wafermap"] as const;
+export type MoreBlockKind = (typeof MORE_BLOCK_KINDS)[number];
+
+/** The block kinds of `harness.v1/1` this engine validates. */
+export const BLOCK_KINDS = [...DEFAULT_BLOCK_KINDS, ...MORE_BLOCK_KINDS] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
 
 /** Kinds only the host draws (§7.2); the model emitting one is refused `HOST_OWNED_KIND`. */
@@ -18,6 +26,10 @@ export const HOST_OWNED_KINDS: ReadonlySet<string> = new Set(["approval"]);
 
 export function isBlockKind(kind: string): kind is BlockKind {
   return (BLOCK_KINDS as readonly string[]).includes(kind);
+}
+
+export function isMoreBlockKind(kind: string): kind is MoreBlockKind {
+  return (MORE_BLOCK_KINDS as readonly string[]).includes(kind);
 }
 
 /** The media kinds (DISPLAY-PROTOCOL-v0.1-media §1): offered only to a client that names them in `kinds` and
