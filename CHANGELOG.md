@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### media lineage: an edited image names the image it was made from (W2-L, 2026-12-02)
+
+- Protocol, additive (`display/media-schemas.ts`): `made_by` of kind `generated` gains `from`, one to four
+  `MadeFrom {media, width?, height?}`: the workspace images it was made from, as the engine read them. Only the engine
+  writes it; a model's `Show` input takes `madeByInputSchema`, which has no `from` (`VALIDATION_FAILED
+  spec.made_by.from`). No version bump here: the integration bumps once.
+- `GenerateImage` sets it from its `references` on every path that saves (a call, a resubmit, a recovery, a save by
+  job); a resumed call names only the references whose hash its journal recorded, unchanged since.
+- A client shows an image made from exactly one other as that image's next version; one made from two or more is a
+  new picture. An older client reads `from` as an unknown field and shows the block's fallback until it updates.
+
 ### Protocol 0.30.0: approvals say why, question forms, eight later block kinds, `ui.detail` (additive, 2026-12-02)
 
 One version for four additive changes merged together (next/harness-2026-12-02): the approval card (U3), forms on

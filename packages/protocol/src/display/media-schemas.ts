@@ -29,22 +29,38 @@ export const mediaFileSchema = z
   .strict();
 export type MediaFile = z.infer<typeof mediaFileSchema>;
 
-/** Who made a media file. `generated`: an image model (GenerateImage, or the model saying so); `uploaded`: the person
- *  attached it. */
-export const madeBySchema = z.union([
-  z
-    .object({
-      kind: z.literal("generated"),
-      model: plainText(120),
-      prompt: plainText(4_000),
-      revised_prompt: plainText(4_000).optional(),
-      /** What making it cost, from the gateway (GenerateImage only). */
-      compute_units: z.number().nonnegative().optional(),
-    })
-    .strict(),
-  z.object({ kind: z.literal("uploaded"), by: z.literal("person") }).strict(),
-]);
+const generatedBy = z
+  .object({
+    kind: z.literal("generated"),
+    model: plainText(120),
+    prompt: plainText(4_000),
+    revised_prompt: plainText(4_000).optional(),
+    /** What making it cost, from the gateway (GenerateImage only). */
+    compute_units: z.number().nonnegative().optional(),
+  })
+  .strict();
+const uploadedBy = z.object({ kind: z.literal("uploaded"), by: z.literal("person") }).strict();
+
+// ─── lineage (0.30.x, additive) ───
+
+/** At most this many images one was made from: GenerateImage's reference limit. */
+export const MADE_FROM_MAX = 4;
+
+/** A workspace image a generated one was made from (GenerateImage's `references`), as the engine read it before the
+ *  render: its file and, when its header says, its sides. An edit names its parent here, so a client can show the
+ *  versions as one stack. Only the engine writes it, from what it read; a model's own `Show` cannot. */
+export const madeFromSchema = z
+  .object({ media: mediaFileSchema, width: z.number().int().positive().optional(), height: z.number().int().positive().optional() })
+  .strict();
+export type MadeFrom = z.infer<typeof madeFromSchema>;
+
+/** Who made a media file. `generated`: an image model (GenerateImage, or the model saying so), with `from` the images it
+ *  was made from when the engine read them; `uploaded`: the person attached it. */
+export const madeBySchema = z.union([generatedBy.extend({ from: z.array(madeFromSchema).min(1).max(MADE_FROM_MAX).optional() }).strict(), uploadedBy]);
 export type MadeBy = z.infer<typeof madeBySchema>;
+
+/** `made_by` as a model writes it in `Show`: never `from`, which is the engine's own record of what it read. */
+export const madeByInputSchema = z.union([generatedBy, uploadedBy]);
 
 /** One checked image: its file, its alt text, and what its header says. */
 export const imageItemSchema = z

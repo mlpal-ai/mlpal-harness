@@ -3,7 +3,7 @@ import { DISPLAY_LIMITS, type MediaKind } from "./catalog.js";
 import { report, type DisplayErrorCode } from "./errors.js";
 import { inertFallbackText } from "./fallback.js";
 import { plainText } from "./fields.js";
-import { AUDIO_MIME_TYPES, type AudioSpec, type FileSpec, IMAGE_MIME_TYPES, type ImageItem, type ImageSetSpec, type ImageSpec, madeBySchema, type MediaFile, type MediaSpec, VIDEO_MIME_TYPES, type VideoSpec } from "./media-schemas.js";
+import { AUDIO_MIME_TYPES, type AudioSpec, type FileSpec, IMAGE_MIME_TYPES, type ImageItem, type ImageSetSpec, type ImageSpec, madeByInputSchema, type MediaFile, type MediaSpec, VIDEO_MIME_TYPES, type VideoSpec } from "./media-schemas.js";
 import { parseShape } from "./shape.js";
 
 /**
@@ -182,16 +182,16 @@ export const MEDIA_EXTENSION: Readonly<Record<string, string>> = { "image/png": 
 /** A media source as the model writes it: a workspace path, never a URL or bytes. */
 const mediaPath = z.string().min(1).max(DISPLAY_LIMITS.media.pathChars);
 const imageInput = z.object({ path: mediaPath, alt: plainText(DISPLAY_LIMITS.media.altChars) }).strict();
-const imageSpecInput = imageInput.extend({ made_by: madeBySchema.optional() }).strict();
+const imageSpecInput = imageInput.extend({ made_by: madeByInputSchema.optional() }).strict();
 const imageSetSpecInput = z
-  .object({ images: z.array(imageInput).min(2).max(DISPLAY_LIMITS.media.setImages), chosen: z.number().int().nonnegative().optional(), made_by: madeBySchema.optional() })
+  .object({ images: z.array(imageInput).min(2).max(DISPLAY_LIMITS.media.setImages), chosen: z.number().int().nonnegative().optional(), made_by: madeByInputSchema.optional() })
   .strict();
 const durationInput = z.number().positive().max(86_400);
 const audioSpecInput = z
-  .object({ path: mediaPath, alt: plainText(DISPLAY_LIMITS.media.altChars).optional(), duration_s: durationInput.optional(), transcript: plainText(DISPLAY_LIMITS.media.transcriptChars).optional(), made_by: madeBySchema.optional() })
+  .object({ path: mediaPath, alt: plainText(DISPLAY_LIMITS.media.altChars).optional(), duration_s: durationInput.optional(), transcript: plainText(DISPLAY_LIMITS.media.transcriptChars).optional(), made_by: madeByInputSchema.optional() })
   .strict();
 const videoSpecInput = z
-  .object({ path: mediaPath, alt: plainText(DISPLAY_LIMITS.media.altChars), duration_s: durationInput.optional(), poster: mediaPath.optional(), made_by: madeBySchema.optional() })
+  .object({ path: mediaPath, alt: plainText(DISPLAY_LIMITS.media.altChars), duration_s: durationInput.optional(), poster: mediaPath.optional(), made_by: madeByInputSchema.optional() })
   .strict();
 const fileSpecInput = z.object({ path: mediaPath, name: plainText(DISPLAY_LIMITS.media.nameChars).optional() }).strict();
 
