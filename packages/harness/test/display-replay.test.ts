@@ -54,7 +54,7 @@ const EXPECTED: Record<string, string> = {
   "supply-planner/g1-02-projection 6whb6bwE": "ok",
   "supply-planner/g1-02-projection uUnvYLTo": "ok",
   "supply-planner/g1-02-projection hWeaB8jv": "ok",
-  "supply-planner/g1-03-waterfall 8VmXZ2J8": "VALIDATION_FAILED spec.vl.layer[0].mark.width",
+  "supply-planner/g1-03-waterfall 8VmXZ2J8": "ok", // was VALIDATION_FAILED spec.vl.layer[0].mark.width; taken since the waterfall fixes (vl keys beside vl, a bar's width)
   "supply-planner/g1-03-waterfall vq98fxUk": "ok",
   "supply-planner/g1-05-inbound ertBirkT": "ok",
   "supply-planner/g1-05-inbound rRHVgwoS": "ok",
@@ -75,7 +75,7 @@ const EXPECTED: Record<string, string> = {
   "run2 finance-desk/g1-02-kstl taWjRWK8": "EXPRESSION_NOT_ALLOWED spec.vl.layer[1].transform[0].filter",
   "run2 finance-desk/g1-02-kstl mKbBmQFd": "ok",
   "run2 finance-desk/g1-04-october SCKntQmS": "ok",
-  "run2 finance-desk/g1-06-pie dfUYegKV": "VALIDATION_FAILED spec.mark; VALIDATION_FAILED spec.encoding; VALIDATION_FAILED spec.vl",
+  "run2 finance-desk/g1-06-pie dfUYegKV": "ok", // was VALIDATION_FAILED spec.mark; VALIDATION_FAILED spec.encoding; VALIDATION_FAILED spec.vl; taken since the waterfall fixes (vl keys beside vl, a bar's width)
   "run2 finance-desk/g1-06-pie mDkoZXiy": "ok", // a pie, since arc is allowed
   "run2 finance-desk/h1-01-rec-balances ijMBWrAs": "ok",
   "run2 finance-desk/h1-02-october-headline 2Dq6sGkv": "ok",
@@ -99,9 +99,9 @@ const EXPECTED: Record<string, string> = {
   "run2 supply-planner/g1-01-columbus tT89DcEe": "VALIDATION_FAILED spec",
   "run2 supply-planner/g1-01-columbus gmmZvgMs": "ok",
   "run2 supply-planner/g1-01-columbus sizVesg7": "ok",
-  "run2 supply-planner/g1-02-projection HFobHW8X": "VALIDATION_FAILED spec.layer; VALIDATION_FAILED spec.vl",
-  "run2 supply-planner/g1-02-projection F8KHJWaD": "VALIDATION_FAILED spec.layer; VALIDATION_FAILED spec.vl",
-  "run2 supply-planner/g1-03-waterfall Dx3Z1JPZ": "VALIDATION_FAILED spec.vl.layer[0].mark.width",
+  "run2 supply-planner/g1-02-projection HFobHW8X": "ok", // was VALIDATION_FAILED spec.layer; VALIDATION_FAILED spec.vl; taken since the waterfall fixes (vl keys beside vl, a bar's width)
+  "run2 supply-planner/g1-02-projection F8KHJWaD": "ok", // was VALIDATION_FAILED spec.layer; VALIDATION_FAILED spec.vl; taken since the waterfall fixes (vl keys beside vl, a bar's width)
+  "run2 supply-planner/g1-03-waterfall Dx3Z1JPZ": "ok", // was VALIDATION_FAILED spec.vl.layer[0].mark.width; taken since the waterfall fixes (vl keys beside vl, a bar's width)
   "run2 supply-planner/g1-03-waterfall FxyBJ4BM": "ok",
   "run2 supply-planner/g1-04-network zVb4ffCW": "ok",
   "run2 supply-planner/g1-05-inbound bfZVjpnz": "ok",

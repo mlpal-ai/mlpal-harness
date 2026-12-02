@@ -320,6 +320,9 @@ const MARK_DEF = obj(
     fontWeight: byType({ string: enumOf("normal", "bold"), number: int(100, 900) }),
     text: str(200),
     cornerRadius: num(0, 100),
+    // a bar's rounded end, and its width in pixels or as a share of its band (models draw waterfalls with both)
+    cornerRadiusEnd: num(0, 100),
+    width: byType({ number: num(1, 400), object: obj({ band: num(0, 1) }, ["band"]) }),
     // a pie (arc): a donut's hole, its outer edge, the gap between slices; a label's distance from the centre (text)
     innerRadius: num(0, 1_000),
     outerRadius: num(0, 1_000),
@@ -556,6 +559,9 @@ function checkSeries(enc: Obj, values: unknown[], path: Path, mark: unknown): vo
  *  `$schema`, `config` and `usermeta` removed. */
 /** Vega-Lite's own top-level keys: a chart spec that has one of them and no vl is the vl, written one level up. */
 const VL_TOP_KEYS = ["mark", "encoding", "layer", "data", "transform"];
+/** A view's keys a model leaves beside vl when it closes vl's brace too early (real run 4: a waterfall's mark and
+ *  encoding after vl's data): taken into vl when vl does not have them itself. */
+const VL_STRAY_KEYS = ["mark", "encoding", "layer", "vconcat", "transform", "params", "width", "height", "title", "description", "resolve"];
 
 /** What a chart check takes from the run. */
 export interface ChartCheckOptions {
@@ -571,6 +577,13 @@ export function checkChartSpec(raw: unknown, path: Path, opts: ChartCheckOptions
     const { series_order, ...vl } = raw;
     spec = { vl, ...(has(raw, "series_order") ? { series_order } : {}) };
     notice("spec: Vega-Lite's keys were at its top; taken as spec.vl");
+  } else if (isObj(raw.vl)) {
+    const vl = raw.vl;
+    const stray = VL_STRAY_KEYS.filter((k) => has(raw, k) && !has(vl, k));
+    if (stray.length) {
+      spec = { ...Object.fromEntries(Object.entries(raw).filter(([k]) => !stray.includes(k))), vl: { ...vl, ...Object.fromEntries(stray.map((k) => [k, raw[k]])) } };
+      notice(`spec: ${stray.join(", ")} beside vl, taken into spec.vl`);
+    }
   }
   for (const k of Object.keys(spec)) if (k !== "vl" && k !== "series_order") report("VALIDATION_FAILED", [...path, k], `unknown field "${k}"`, "a chart spec is { vl, series_order? }");
   if (!isObj(spec.vl)) fail("VALIDATION_FAILED", [...path, "vl"], `vl is a Vega-Lite spec object; ${arrived(spec.vl)} arrived`);
