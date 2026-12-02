@@ -299,7 +299,8 @@ function binary(f: BinaryOp, a: Value, b: Value): Value {
     case "*":
       return finite(a * b);
     case "/":
-      return b === 0 ? null : finite(a / b);
+      // a division by zero is never finite (±Infinity, or NaN for 0 / 0): null
+      return finite(a / b);
     case "<":
       return a < b ? 1 : 0;
     case "<=":
