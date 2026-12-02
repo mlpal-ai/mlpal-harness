@@ -44,6 +44,7 @@ export * from "./memory/memory";
 export * from "./memory/derived";
 export * from "./memory/prompt-tools";
 export * from "./memory/projection";
+export * from "./memory/trace";
 export * from "./usage/stats";
 export { CheckpointStore, type CheckpointTurn, type CheckpointFile, type RewindResult } from "./checkpoints/store";
 export * from "./tools";

@@ -8,6 +8,7 @@ import type { PageContextV1 } from "./page-context.js";
 import type { AskOutcome, AskQuestion } from "./questions.js";
 import type { EngineEvent, ModelRefusal, PolicyNoVerdict, SDKMessage } from "./sdk.js";
 import type { ToolsAdminClientMessage, ToolsAdminErrorCode, ToolsAdminServerMessage } from "./tools-admin.js";
+import type { MemoryClientMessage, MemoryErrorCode, MemoryServerMessage } from "./memory.js";
 import type { Usage } from "./usage.js";
 
 /**
@@ -108,6 +109,8 @@ export type ServerCapability =
   | "display" // 0.26.8: run.display is honoured: the Show tool is offered and tool_result.display carries what it showed
   | "hop_home" // W3-1: get_home → home, then home_update per block: the HOP's declared starters and home blocks (home.ts)
   | "tools_admin" // tools-admin (T-1, T-3): the owner's MCP servers and plugins (tools-admin.ts); a workspace's own serve only
+  | "memory_trace" // W2-K (memory.ts): a memory tool's tool_result carries `memory`, what the call read, kept or forgot
+  | "memory_correct" // W2-K (memory.ts): memory_correct / memory_corrections; the serve corrects with its own memory credential
   | "attachment_files"; // 0.29.0: run.blocks' inline images and PDFs are kept in the workspace's uploads/ and the history carries an upload reference (content.ts uploadSourceSchema); the bytes are at attachments/<sha256> beside the page, behind the same cookie
 
 /** 0.22.0: a schedule as a client writes it (SCHEDULES-WIRE.md §1). `cadence`: `every <dur>` | `daily@HH:MM` | a
@@ -645,7 +648,8 @@ export type ClientMessage =
    *  delivered by the process that owns the session's inbox. Not for clients. */
   | { type: "deliver_mail"; sessionId: string; message: PeerMessage }
   /** tools-admin (capability "tools_admin"): tools-admin.ts. */
-  | ToolsAdminClientMessage;
+  | ToolsAdminClientMessage
+  | MemoryClientMessage;
 
 export type ServerMessage =
   | { type: "ready"; protocol: string; capabilities?: ServerCapability[]; hop?: string; cwd?: string; /** 0.20.0 */ engine?: EngineInfo }
@@ -782,6 +786,7 @@ export type ServerMessage =
   | WithdrawnFrame
   /** tools-admin (capability "tools_admin"): tools-admin.ts. */
   | ToolsAdminServerMessage
+  | MemoryServerMessage
   | {
       type: "error";
       message: string;
@@ -831,7 +836,9 @@ export type ErrorCode =
   | "hop_ref_invalid"
   | "hop_not_installed"
   /** tools-admin (capability "tools_admin"): tools-admin.ts. */
-  | ToolsAdminErrorCode;
+  | ToolsAdminErrorCode
+  /** W2-K (capability "memory_correct"): a memory message the serve could not read; the message names the field. */
+  | MemoryErrorCode;
 
 /** P2 1.1 (capability "queue"): the run was queued on the session's inbox behind another holder's turn. `position` is
  *  the store's (1 = next to run; answers to open asks go first), null when the item no longer waits (a replay of one

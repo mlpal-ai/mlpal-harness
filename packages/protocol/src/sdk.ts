@@ -2,6 +2,7 @@ import type { AskAnswered, AskWhy } from "./approval.js";
 import type { Author } from "./author.js";
 import type { ToolResultBlocks } from "./content.js";
 import type { DisplayEnvelope } from "./display/envelope.js";
+import type { MemoryTrace } from "./memory.js";
 import type { Message, StopReason } from "./message.js";
 import type { Usage } from "./usage.js";
 
@@ -99,6 +100,9 @@ export interface ToolResultEvent {
    *  Render-only, like `diff`: the model reads a short line, and `content` carries the line and the fallback, which is
    *  what a client that draws no display shows. Absent on every other run. */
   display?: DisplayEnvelope[];
+  /** W2-K (capability "memory_trace", memory.ts): what a memory tool's call read, kept or forgot, made by the engine
+   *  from the call and its answer. Render-only, like `diff`. */
+  memory?: MemoryTrace;
   isError: boolean;
   ts: string;
 }
