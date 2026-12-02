@@ -1,3 +1,4 @@
+import type { AnswerScope, AskWhy } from "./approval.js";
 import type { Author } from "./author.js";
 import type { ContentBlock } from "./content.js";
 import type { PeerMessage } from "./control.js";
@@ -452,6 +453,8 @@ export interface PendingApproval {
   noVerdict?: PolicyNoVerdict;
   /** 0.26.6: why it was held, in words for the person, when `reason` (a code) does not say. */
   detail?: string;
+  /** U3: why the call was put to a person (`AskWhy`): the card's "Why am I being asked?". */
+  why?: AskWhy;
 }
 
 /** 0.22.5: the session store credential for this message's session (phase 1 token delivery, seam P2); never
@@ -587,7 +590,7 @@ export type ClientMessage =
   /** yodex/2: `limit` returns the newest `limit` entries (before `before`, an entry uuid, when
    *  given); `session_history.hasMore` says whether older entries exist. */
   | { type: "load_session"; requestId?: string; sessionId: string; before?: string; limit?: number; /** 0.29.0 */ attachmentFiles?: true }
-  | { type: "permission_response"; id: string; decision: "allow" | "deny"; reason?: string; store?: SessionStoreGrant; /** P3 2.6: the session the answered ask belongs to (the scheduler sets it). */ sessionId?: string; /** 0.26.0 (C8) */ delegated?: DelegatedCredential }
+  | { type: "permission_response"; id: string; decision: "allow" | "deny"; reason?: string; /** U3: how far an allow reaches; one of the request's `offers`. Absent: "once". */ scope?: AnswerScope; store?: SessionStoreGrant; /** P3 2.6: the session the answered ask belongs to (the scheduler sets it). */ sessionId?: string; /** 0.26.0 (C8) */ delegated?: DelegatedCredential }
   /** yodex/2: the answer to a question_request, or to a parked question named by load_session. */
   | { type: "question_response"; id: string; outcome: AskOutcome; store?: SessionStoreGrant; /** P3 2.6: the session the answered park or ask belongs to; with it, `id` may be the projection's park id. */ sessionId?: string; /** 0.26.0 (C8) */ delegated?: DelegatedCredential }
   /** yodex/2: resume a session whose last run ended `needs_approval`, with the decision. */
@@ -659,6 +662,13 @@ export type ServerMessage =
       noVerdict?: PolicyNoVerdict;
       /** 0.28.0: the tool's own statement of what the call will do (GenerateImage), for the card. */
       askDetail?: ToolAskDetail;
+      /** U3: why the person is asked, from the engine (and the host's judge): the card's "Why am I being asked?". */
+      why?: AskWhy;
+      /** U3: the allows this ask takes, as `permission_response.scope`. Absent: only "once" (an older serve). A
+       *  person-only ask (a safety edge, an unchecked policy, a paid call) offers "once" alone. */
+      offers?: AnswerScope[];
+      /** U3: what a "session" answer covers, in words ("git commands"; a tool's name). Present when `offers` has it. */
+      grantCovers?: string;
     }
   /** yodex/2: the engine asks the person structured questions mid-run. */
   | { type: "question_request"; id: string; sessionId: string; questions: AskQuestion[] }

@@ -1,3 +1,4 @@
+import type { AskAnswered, AskWhy } from "./approval.js";
 import type { Author } from "./author.js";
 import type { ToolResultBlocks } from "./content.js";
 import type { DisplayEnvelope } from "./display/envelope.js";
@@ -87,6 +88,9 @@ export interface ToolResultEvent {
   /** (0.20.4) The host's permission judge decided this call (cruise): its verdict and reason.
    *  Absent when a rule, the mode or a person decided. Render-only, like `diff`. */
   judged?: { verdict: "allow" | "deny"; reason: string };
+  /** U3: a person (or a session grant they gave) answered this call's ask: who, when, how far, and why it was asked.
+   *  Absent when a rule, the mode, a hook or the judge decided. Render-only, like `diff`. */
+  answered?: AskAnswered;
   /** 0.20.5: a step (a sub-agent, a consult) refused before its call because of the model it named. */
   refusal?: ModelRefusal;
   /** 0.22.4: the step's remote sandbox refused for lack of capacity. */
@@ -133,6 +137,8 @@ export interface ResultEvent {
     noVerdict?: PolicyNoVerdict;
     /** 0.26.6: why it was held, in words for the person, when `reason` (a code) does not say. */
     detail?: string;
+    /** U3: why the call was put to a person, as its ask said (`AskWhy`). */
+    why?: AskWhy;
   };
   /** 0.26.0 (C1 §7.4): the HOP ended a reply with `[[mlpal:abuse reason=…]]` (stripped from the message); recorded on
    *  the turn as data. The host tells its front with an `abuse_flag` frame. */
