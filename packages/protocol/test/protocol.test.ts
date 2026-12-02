@@ -287,11 +287,14 @@ describe("0.22.4 (SandboxRefusal: the remote sandbox at capacity)", () => {
   });
 });
 
-describe("0.29.0 (attachment_files: uploads by reference; additive)", () => {
+describe("0.30.0 (approvals say why, question forms, the later block kinds, ui.detail; additive)", () => {
   test("version", () => {
-    expect(HARNESS_PROTOCOL_VERSION).toBe("0.29.0");
-    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.29.0");
+    expect(HARNESS_PROTOCOL_VERSION).toBe("0.30.0");
+    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.30.0");
   });
+});
+
+describe("0.29.0 (attachment_files: uploads by reference; additive)", () => {
 
   const sha = "a".repeat(64);
   const upload = { type: "upload", sha256: sha, media_type: "image/png", name: "photo.png", size: 12 };
