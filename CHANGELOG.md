@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Protocol 0.30.0: approvals say why, question forms, eight later block kinds, `ui.detail` (additive, 2026-12-02)
+
+One version for four additive changes merged together (next/harness-2026-12-02): the approval card (U3), forms on
+the question tool, the later display kinds with `simulated`, and the HOP's `ui.detail`. Each is described below.
+Consumers (yodex, the web UI) pin 0.30.0; an older client keeps working on each one's fallback.
+
 ### approval-card: every ask says why, and a person's answer is on record (U3, 2026-12-02)
 
 - Protocol, additive (`approval.ts`): `AskWhy {cause, mode?, rule?, safetyReason?, hook?, judge?, text, detail?}`, one
