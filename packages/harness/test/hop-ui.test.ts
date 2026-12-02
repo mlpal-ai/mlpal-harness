@@ -143,6 +143,42 @@ describe("hop.yaml ui: accepted", () => {
   });
 });
 
+describe("hop.yaml ui.detail: the most a hosted user may see", () => {
+  test("each level is accepted and reaches describe_hop as written", () => {
+    for (const level of ["summary", "steps", "developer"]) {
+      writeHop(`ui:\n  detail: ${level}\n`);
+      expect(load().ui?.detail).toBe(level as "summary");
+      expect(describeProfile(load()).ui).toEqual({ starters: [], detail: level as "summary" });
+    }
+  });
+
+  test("full is developer", () => {
+    writeHop("ui:\n  detail: full\n");
+    expect(describeProfile(load()).ui?.detail).toBe("developer");
+  });
+
+  test("beside a home, and in a ui: file:", () => {
+    writeHop(FOUR.replace("ui:\n", "ui:\n  detail: steps\n"));
+    expect(describeProfile(load()).ui?.detail).toBe("steps");
+    writeFileSync(join(hop, "ui.yaml"), "detail: summary\n");
+    writeHop("ui: file:ui.yaml\n");
+    expect(describeProfile(load()).ui?.detail).toBe("summary");
+  });
+
+  test("absent stays absent: describe_hop carries no detail, never a default", () => {
+    writeHop(FOUR);
+    expect(load().ui && "detail" in load().ui!).toBe(false);
+    expect("detail" in describeProfile(load()).ui!).toBe(false);
+  });
+
+  test("a value that is not a level is refused, naming the field and the levels", () => {
+    for (const bad of ["everything", "Summary", "2", "[steps]", "null"]) {
+      writeHop(`ui:\n  detail: ${bad}\n`);
+      expect(refusal()).toMatch(/at ui\.detail: detail is summary, steps or developer \(full is developer\)/);
+    }
+  });
+});
+
 describe("hop.yaml ui: refused with a load error naming the field", () => {
   const block = (b: string) => `ui:\n  home:\n    blocks:\n      - ${b}\n`;
   const cases: Array<[string, string, RegExp]> = [
