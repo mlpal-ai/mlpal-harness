@@ -1,4 +1,4 @@
-import { CONFIDENCES, gridColumnSchema, HYPOTHESIS_STATUSES, isMediaKind, kpiTileSchema, LOG_LEVELS, MEDIA_KINDS, MORE_BLOCK_KINDS, showInputSchema, TONES, type DisplayKind, type MoreBlockKind } from "@mlpal/harness-protocol";
+import { CONFIDENCES, gridColumnSchema, HYPOTHESIS_STATUSES, isMediaKind, kpiTileSchema, LOG_LEVELS, MEDIA_KINDS, MORE_BLOCK_KINDS, showInputSchema, TONES, WHATIF_FORMATS, type DisplayKind, type MoreBlockKind } from "@mlpal/harness-protocol";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { sanitizeJsonSchema } from "../tools/types";
 
@@ -132,6 +132,8 @@ export const SHOW_MEDIA_JSON_SCHEMA: Js = (() => {
 // --- the later block kinds (protocol more-blocks.ts), named only for a client that draws them ------------------------
 
 const int = (description?: string): Js => ({ type: "integer", ...(description ? { description } : {}) });
+const num = (description?: string): Js => ({ type: "number", ...(description ? { description } : {}) });
+const lookFormat: Js = { type: "string", enum: [...WHATIF_FORMATS] };
 const toneEnum: Js = { type: "string", enum: [...TONES] };
 
 /** `nodes` is shared by tree, sankey and graph, so it names all their fields. */
@@ -180,6 +182,22 @@ const MORE_MEMBERS: Record<MoreBlockKind, Record<string, Js>> = {
     options: arr(obj({ id: str(), name: str(), title: str(), rows: arr(obj({ label: str(), value: str(), tone: toneEnum }, undefined, ["label", "value"])) }, undefined, ["id", "name", "rows"]), "scenarios: 2 to 4 options"),
     recommended: str("scenarios: the recommended option's id"),
   },
+  whatif: {
+    inputs: arr(
+      obj(
+        { id: str(), label: str(), type: { type: "string", enum: ["number", "choice"] }, min: num(), max: num(), step: num(), default: num("your recommendation"), unit: str(), format: lookFormat, choices: arr(obj({ value: num(), label: str() }, undefined, ["value", "label"]), "type choice: the values") },
+        undefined,
+        ["id", "label", "type", "default"],
+      ),
+      "whatif: the inputs, at their defaults",
+    ),
+    outputs: arr(obj({ id: str(), label: str(), expr: str("arithmetic over the inputs and the outputs before it"), unit: str(), format: lookFormat, digits: int(), flag: obj({ when: str(), text: str(), tone: { type: "string", enum: ["warn", "bad"] } }, undefined, ["when", "text", "tone"]) }, undefined, ["id", "label", "expr"]), "whatif: the results"),
+    series: obj(
+      { label: str(), x: arr(any("a number or a word")), y: str("the value at each x"), start: str("the value before the first x, for prev"), columns: any("{name: [one number per x]}"), unit: str(), format: lookFormat, rules: arr(obj({ y: num(), label: str() }, undefined, ["y", "label"])) },
+      "whatif: drawn over x",
+      ["label", "x", "y"],
+    ),
+  },
   wafermap: {
     diameter: int("wafermap: dies across"),
     bins: arr(obj({ id: str(), label: str(), tone: toneEnum }, undefined, ["id", "label", "tone"]), "wafermap: the bins"),
@@ -196,6 +214,7 @@ const MORE_SHAPES: Record<MoreBlockKind, string> = {
   graph: "graph {nodes, edges}",
   scenarios: "scenarios {options, recommended?}",
   wafermap: "wafermap {diameter, bins, dies}",
+  whatif: "whatif {inputs, outputs, series?, options?: [{id, name, values}]}",
 };
 
 const forKinds = new Map<string, Js>();
@@ -217,6 +236,12 @@ export function showJsonSchemaFor(kinds: ReadonlySet<DisplayKind>): Js {
   if (more.includes("matrix")) {
     members.columns = arr(any("grid: a column {key, label, type}; matrix: an option's name"), "grid, matrix: the columns");
     members.rows = arr(any("grid: an object of column key: cell; matrix: {label, cells}"), "grid, matrix: the rows");
+  }
+  // scenarios and whatif both take options: one member that names both shapes
+  if (more.includes("whatif")) {
+    members.options = more.includes("scenarios")
+      ? arr(obj({ id: str(), name: str(), title: str(), rows: arr(obj({ label: str(), value: str(), tone: toneEnum }, undefined, ["label", "value"]), "scenarios: its rows"), values: any("whatif: {input id: value}") }, undefined, ["id", "name"]), "scenarios: 2 to 4 options; whatif: 2 to 4 settings of the inputs")
+      : arr(obj({ id: str(), name: str(), title: str(), values: any("{input id: value}") }, undefined, ["id", "name", "values"]), "whatif: 2 to 4 settings of the inputs, drawn as lines");
   }
   spec.properties = members;
   spec.description = `${spec.description}; ${more.map((k) => MORE_SHAPES[k]).join("; ")}`;

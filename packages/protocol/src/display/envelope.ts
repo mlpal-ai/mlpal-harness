@@ -2,6 +2,7 @@ import { z } from "zod";
 import { chartSpecSchema, gridSpecSchema, kpisSpecSchema } from "./block-schemas.js";
 import { audioSpecSchema, fileSpecSchema, imageSetSpecSchema, imageSpecSchema, videoSpecSchema } from "./media-schemas.js";
 import type { GraphSpec, HypothesesSpec, LogSpec, MatrixSpec, SankeySpec, ScenariosSpec, TreeSpec, WafermapSpec } from "./more-blocks.js";
+import type { WhatifSpec } from "./whatif.js";
 import { plainText as plain } from "./fields.js";
 import { BLOCK_ID, DISPLAY_CATALOG, DISPLAY_LIMITS, type DisplayKind } from "./catalog.js";
 
@@ -137,6 +138,7 @@ export const sankeyDisplaySchema = block("sankey", later<SankeySpec>());
 export const graphDisplaySchema = block("graph", later<GraphSpec>());
 export const scenariosDisplaySchema = block("scenarios", later<ScenariosSpec>());
 export const wafermapDisplaySchema = block("wafermap", later<WafermapSpec>());
+export const whatifDisplaySchema = block("whatif", later<WhatifSpec>());
 /** Media blocks (DISPLAY-PROTOCOL-v0.1-media): a file by its workspace path, never its bytes. */
 export const imageDisplaySchema = block("image", imageSpecSchema);
 export const imageSetDisplaySchema = block("image_set", imageSetSpecSchema);
@@ -160,6 +162,7 @@ export const displayEnvelopeSchema = z.union([
   graphDisplaySchema,
   scenariosDisplaySchema,
   wafermapDisplaySchema,
+  whatifDisplaySchema,
   imageDisplaySchema,
   imageSetDisplaySchema,
   audioDisplaySchema,
@@ -178,7 +181,8 @@ export type SankeyDisplay = z.infer<typeof sankeyDisplaySchema>;
 export type GraphDisplay = z.infer<typeof graphDisplaySchema>;
 export type ScenariosDisplay = z.infer<typeof scenariosDisplaySchema>;
 export type WafermapDisplay = z.infer<typeof wafermapDisplaySchema>;
-export type MoreBlockDisplay = MatrixDisplay | LogDisplay | HypothesesDisplay | TreeDisplay | SankeyDisplay | GraphDisplay | ScenariosDisplay | WafermapDisplay;
+export type WhatifDisplay = z.infer<typeof whatifDisplaySchema>;
+export type MoreBlockDisplay = MatrixDisplay | LogDisplay | HypothesesDisplay | TreeDisplay | SankeyDisplay | GraphDisplay | ScenariosDisplay | WafermapDisplay | WhatifDisplay;
 export type BlockDisplay = ChartDisplay | KpisDisplay | GridDisplay | MoreBlockDisplay;
 export type ImageDisplay = z.infer<typeof imageDisplaySchema>;
 export type ImageSetDisplay = z.infer<typeof imageSetDisplaySchema>;

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { BLOCK_ID, DISPLAY_LIMITS } from "./catalog.js";
 import { CONTROL, plainText } from "./fields.js";
+import type { WhatifSpec } from "./whatif.js";
 
 /**
  * The second-wave block specs of `harness.v1/1` (DISPLAY-PROTOCOL-v0 §5.1, waves 2 to 4): a comparison matrix with
@@ -260,4 +261,4 @@ export function scenarioLabels(s: ScenariosSpec): string[] {
   return [...new Set(s.options.flatMap((o) => o.rows.map((r) => r.label)))];
 }
 
-export type MoreBlockSpec = MatrixSpec | LogSpec | HypothesesSpec | TreeSpec | SankeySpec | GraphSpec | ScenariosSpec | WafermapSpec;
+export type MoreBlockSpec = MatrixSpec | LogSpec | HypothesesSpec | TreeSpec | SankeySpec | GraphSpec | ScenariosSpec | WafermapSpec | WhatifSpec;
