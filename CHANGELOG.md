@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Protocol 0.31.0: `SessionSummary.lastEventAt` (additive, 2026-12-02)
+
+- `SessionSummary.lastEventAt?: string` (ISO 8601): when the server last relayed an event of the session's live run,
+  a sub-agent's event counting for its parent. Present on live sessions only. A client that is not attached to the
+  run (another tab, a scheduled run) can tell a quiet run from a working one from the listing alone.
+- Consumers (yodex serve, the web UI) pin 0.31.0; an older client ignores the field.
+
 ### Protocol 0.30.0: approvals say why, question forms, eight later block kinds, `ui.detail` (additive, 2026-12-02)
 
 One version for four additive changes merged together (next/harness-2026-12-02): the approval card (U3), forms on

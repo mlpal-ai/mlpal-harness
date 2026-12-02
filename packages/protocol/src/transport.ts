@@ -60,6 +60,9 @@ export interface SessionSummary {
   archivedAt?: string;
   /** 0.26.5 (capability "incognito"): the session runs with memory off; absent = memory on. */
   memory?: "incognito";
+  /** 0.31.0: when the server last relayed an event of this session's live run, a sub-agent's counting for its parent
+   *  (ISO 8601). Present on live sessions only; it tells a quiet run from a working one to a client not attached to it. */
+  lastEventAt?: string;
 }
 
 /** 0.26.5 (capability "incognito"): a session's memory, fixed when the session is created. `on`: the engine reads and
@@ -899,4 +902,4 @@ export const CLOSE_PRINCIPAL_REFUSED = { code: 4403, reason: "principal refused"
 
 /** This package's version, sent as `ready.engine.harnessProtocol`. Kept equal to package.json
  *  (a test checks). */
-export const HARNESS_PROTOCOL_VERSION = "0.30.0";
+export const HARNESS_PROTOCOL_VERSION = "0.31.0";

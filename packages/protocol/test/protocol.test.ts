@@ -287,10 +287,16 @@ describe("0.22.4 (SandboxRefusal: the remote sandbox at capacity)", () => {
   });
 });
 
-describe("0.30.0 (approvals say why, question forms, the later block kinds, ui.detail; additive)", () => {
+describe("0.31.0 (SessionSummary.lastEventAt: when a live run last reported; additive)", () => {
   test("version", () => {
-    expect(HARNESS_PROTOCOL_VERSION).toBe("0.30.0");
-    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.30.0");
+    expect(HARNESS_PROTOCOL_VERSION).toBe("0.31.0");
+    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.31.0");
+  });
+
+  test("a listed live session may say when its run last reported; an idle one omits it", () => {
+    const live: SessionSummary = { sessionId: "s", agentId: "a", status: "running", model: "m", updatedAt: "t", title: "t", live: true, lastEventAt: "2026-12-02T10:05:00.000Z" };
+    const idle: SessionSummary = { sessionId: "i", agentId: "a", status: "idle", model: "m", updatedAt: "t", title: "t" };
+    expect([live.lastEventAt, idle.lastEventAt]).toEqual(["2026-12-02T10:05:00.000Z", undefined]);
   });
 });
 
