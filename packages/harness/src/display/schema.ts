@@ -1,4 +1,4 @@
-import { gridColumnSchema, kpiTileSchema, MEDIA_KINDS, showInputSchema } from "@mlpal/harness-protocol";
+import { CONFIDENCES, gridColumnSchema, HYPOTHESIS_STATUSES, isMediaKind, kpiTileSchema, LOG_LEVELS, MEDIA_KINDS, MORE_BLOCK_KINDS, showInputSchema, TONES, type DisplayKind, type MoreBlockKind } from "@mlpal/harness-protocol";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { sanitizeJsonSchema } from "../tools/types";
 
@@ -128,3 +128,98 @@ export const SHOW_MEDIA_JSON_SCHEMA: Js = (() => {
   js.properties.fallback!.description = `${js.properties.fallback!.description ?? ""}. Optional for the media kinds: the engine writes a line per file`;
   return js;
 })();
+
+// --- the later block kinds (protocol more-blocks.ts), named only for a client that draws them ------------------------
+
+const int = (description?: string): Js => ({ type: "integer", ...(description ? { description } : {}) });
+const toneEnum: Js = { type: "string", enum: [...TONES] };
+
+/** `nodes` is shared by tree, sankey and graph, so it names all their fields. */
+const NODES = arr(
+  obj({ id: str(), parent: str("tree: the parent's id; absent on the root"), label: str(), sub: str(), badge: obj({ text: str(), tone: toneEnum }), collapsed: { type: "boolean" }, layer: int("graph: its column, 0 at the left"), status: toneEnum, meta: str() }, undefined, ["id", "label"]),
+  "tree, sankey, graph: the nodes",
+);
+
+/** Each later kind's members, beside the first wave's. */
+const MORE_MEMBERS: Record<MoreBlockKind, Record<string, Js>> = {
+  matrix: {
+    sources: arr(obj({ id: int(), name: str(), detail: str(), as_of: str(), unverified: { type: "boolean" } }, undefined, ["id", "name"]), "matrix: the sources cells cite by id"),
+  },
+  log: {
+    lines: arr(obj({ n: int("the line's number in the log"), t: str("its time as written"), level: { type: "string", enum: [...LOG_LEVELS] }, source: str("pod, host or process"), msg: str() }, undefined, ["msg"]), "log: the lines"),
+    highlight: int("log: the n of the line that matters"),
+    total_lines: int("log: lines in the whole log"),
+  },
+  hypotheses: {
+    items: arr(
+      obj(
+        {
+          status: { type: "string", enum: [...HYPOTHESIS_STATUSES] },
+          claim: str(),
+          why: str(),
+          confidence: { type: "string", enum: [...CONFIDENCES] },
+          evidence: arr(obj({ kind: { type: "string", enum: ["source", "assumption", "caveat"] }, text: str(), ref: obj({ block_id: str(), tool_use_id: str() }) }, undefined, ["kind", "text"])),
+        },
+        undefined,
+        ["status", "claim"],
+      ),
+      "hypotheses: the items",
+    ),
+  },
+  tree: { nodes: NODES },
+  sankey: {
+    nodes: NODES,
+    links: arr(obj({ from: str(), to: str(), value: { type: "number" } }, undefined, ["from", "to", "value"]), "sankey: the flows"),
+    unit: str("sankey: what the values count"),
+  },
+  graph: {
+    nodes: NODES,
+    edges: arr(obj({ from: str(), to: str(), label: str(), status: toneEnum }, undefined, ["from", "to"]), "graph: the edges"),
+  },
+  scenarios: {
+    options: arr(obj({ id: str(), name: str(), title: str(), rows: arr(obj({ label: str(), value: str(), tone: toneEnum }, undefined, ["label", "value"])) }, undefined, ["id", "name", "rows"]), "scenarios: 2 to 4 options"),
+    recommended: str("scenarios: the recommended option's id"),
+  },
+  wafermap: {
+    diameter: int("wafermap: dies across"),
+    bins: arr(obj({ id: str(), label: str(), tone: toneEnum }, undefined, ["id", "label", "tone"]), "wafermap: the bins"),
+    dies: arr(obj({ x: int(), y: int(), bin: str() }, undefined, ["x", "y", "bin"]), "wafermap: the dies"),
+  },
+};
+
+const MORE_SHAPES: Record<MoreBlockKind, string> = {
+  matrix: "matrix {columns: [option names], rows: [{label, cells: [{v, cite?, best?}]}], sources}",
+  log: "log {lines, highlight?, total_lines?}",
+  hypotheses: "hypotheses {items}",
+  tree: "tree {nodes}",
+  sankey: "sankey {nodes, links, unit?}",
+  graph: "graph {nodes, edges}",
+  scenarios: "scenarios {options, recommended?}",
+  wafermap: "wafermap {diameter, bins, dies}",
+};
+
+const forKinds = new Map<string, Js>();
+
+/** The schema for this run's kinds: the first wave's (with the media kinds when it draws them), plus each later kind
+ *  it draws, named in `kind` and with its spec members. Built once per set of kinds, so the prompt cache holds. */
+export function showJsonSchemaFor(kinds: ReadonlySet<DisplayKind>): Js {
+  const base = [...kinds].some((k) => isMediaKind(k)) ? SHOW_MEDIA_JSON_SCHEMA : SHOW_JSON_SCHEMA;
+  const more = MORE_BLOCK_KINDS.filter((k) => kinds.has(k));
+  if (!more.length) return base;
+  const key = `${base === SHOW_JSON_SCHEMA ? "" : "media:"}${more.join(",")}`;
+  const known = forKinds.get(key);
+  if (known) return known;
+  const js = structuredClone(base) as Js & { properties: Record<string, Js & { enum?: string[]; properties?: Record<string, Js>; description?: string }> };
+  const kind = js.properties.kind!;
+  kind.enum = [...(kind.enum ?? []), ...more];
+  const spec = js.properties.spec!;
+  const members: Record<string, Js> = Object.assign({}, spec.properties, ...more.map((k) => MORE_MEMBERS[k]));
+  if (more.includes("matrix")) {
+    members.columns = arr(any("grid: a column {key, label, type}; matrix: an option's name"), "grid, matrix: the columns");
+    members.rows = arr(any("grid: an object of column key: cell; matrix: {label, cells}"), "grid, matrix: the rows");
+  }
+  spec.properties = members;
+  spec.description = `${spec.description}; ${more.map((k) => MORE_SHAPES[k]).join("; ")}`;
+  forKinds.set(key, js);
+  return js;
+}

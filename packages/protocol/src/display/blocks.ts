@@ -1,10 +1,12 @@
 import { gridSpecSchema, kpisSpecSchema, type BlockSpec, type ChartSpec, type GridCell, type GridColumn, type GridSpec, type KpisSpec } from "./block-schemas.js";
-import { DISPLAY_LIMITS, type BlockKind } from "./catalog.js";
+import { DISPLAY_LIMITS, isMoreBlockKind, type BlockKind } from "./catalog.js";
 import { checkBounds, isReservedName } from "./bounds.js";
 import { checkChartSpec, type ChartCheckOptions } from "./chart.js";
 import { checked, fail, notice, report, type DisplayCheck } from "./errors.js";
 import { CONTROL } from "./fields.js";
 import { parseShape } from "./shape.js";
+import { checkMoreBlockSpec, moreBlockRows, type MoreCheckOptions } from "./more-checks.js";
+import type { MoreBlockSpec } from "./more-blocks.js";
 
 /**
  * 0.26.8 display protocol: the first-wave block specs of `harness.v1/1` (DISPLAY-PROTOCOL-v0 §5.1). zod states each
@@ -109,8 +111,12 @@ function checkGrid(spec: unknown, path: Path): GridSpec {
   return grid;
 }
 
+/** What a block check takes from its caller: the chart's marks, and `model` for a Show input (more-checks.ts). */
+export type BlockCheckOptions = ChartCheckOptions & MoreCheckOptions;
+
 /** Throwing form, for a caller already inside `checked`; `path` prefixes every error's path. */
-export function checkBlockSpec(kind: BlockKind, spec: unknown, path: Path, opts: ChartCheckOptions = {}): BlockSpec {
+export function checkBlockSpec(kind: BlockKind, spec: unknown, path: Path, opts: BlockCheckOptions = {}): BlockSpec {
+  if (isMoreBlockKind(kind)) return checkMoreBlockSpec(kind, spec, path, opts);
   switch (kind) {
     case "chart":
       return checkChartSpec(spec, path, opts);
@@ -131,10 +137,11 @@ export function validateBlock(kind: BlockKind, spec: unknown): DisplayCheck<Bloc
 }
 
 /** The rows a fallback table is made from: a grid's rows, a chart's first inline data (top level, else the first
- *  view that has some); none for kpis. Call on a validated spec. */
+ *  view that has some), a later kind's own table (more-checks.ts); none for kpis. Call on a validated spec. */
 export function blockRows(kind: BlockKind, spec: BlockSpec): Array<Record<string, unknown>> | null {
   if (kind === "grid") return (spec as GridSpec).rows;
   if (kind === "chart") return firstInlineRows((spec as ChartSpec).vl);
+  if (isMoreBlockKind(kind)) return moreBlockRows(kind, spec as MoreBlockSpec);
   return null;
 }
 

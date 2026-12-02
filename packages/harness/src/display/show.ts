@@ -15,6 +15,8 @@ import {
   type MediaDisplay,
   type DisplayError,
   type DisplaySource,
+  type Evidence,
+  type HypothesesSpec,
   type Note,
   type TextDisplay,
   type ShowCheck,
@@ -30,7 +32,7 @@ import type { DisplayHistory } from "./history";
 import type { DisplayPolicy } from "./policy";
 // The model's schema (schema.ts). The tool's own schema accepts anything, so that every fault is answered with a
 // typed code by the check (and the fallback shown), never with the registry's generic error.
-import { SHOW_JSON_SCHEMA, SHOW_MEDIA_JSON_SCHEMA } from "./schema";
+import { showJsonSchemaFor } from "./schema";
 import type { MediaProbe } from "./media";
 
 /**
@@ -222,6 +224,8 @@ interface Provenance {
   ids: string[];
   notes: Note[];
   states: SourceState[];
+  /** A hypotheses spec with each evidence item's ref resolved and `verified` set by the engine. */
+  spec?: HypothesesSpec;
 }
 
 /**
@@ -282,7 +286,26 @@ function resolveProvenance(show: ValidShow, history: DisplayHistory, state: Show
     taken.add(`source-${next}`);
     notes.push({ id: `source-${next}`, kind: "source", text, verified: false });
   }
-  return { ids, notes, states };
+  const spec = show.kind === "hypotheses" ? resolveEvidence(show.spec as HypothesesSpec, (id) => callOf(id), (block) => state.revisionOf(block, history) > 0, states) : undefined;
+  return { ids, notes, states, ...(spec ? { spec } : {}) };
+}
+
+/** Evidence is verified as notes are: a tool call id of this session (kept as the call's own id), or a block shown in
+ *  this session. An id that names no call is dropped from the ref, and the item shown unverified; an item with no
+ *  ref is words, and claims nothing. Whatever `verified` the input carried is the engine's to write (the check refuses
+ *  one from the model). */
+function resolveEvidence(spec: HypothesesSpec, callOf: (id: string) => { id: string; state: "verified" | "mapped" } | null, shownBlock: (id: string) => boolean, states: SourceState[]): HypothesesSpec {
+  const resolve = (e: Evidence): Evidence => {
+    const { verified: _v, ...item } = e;
+    if (!item.ref) return item;
+    const call = item.ref.tool_use_id !== undefined ? callOf(item.ref.tool_use_id) : null;
+    if (item.ref.tool_use_id !== undefined) states.push(call ? call.state : "unverified");
+    const ref = { ...(item.ref.block_id !== undefined ? { block_id: item.ref.block_id } : {}), ...(call ? { tool_use_id: call.id } : {}) };
+    const verified = Boolean(call) || (ref.block_id !== undefined && shownBlock(ref.block_id));
+    const { ref: _given, ...words } = item;
+    return Object.keys(ref).length ? { ...words, ref, verified } : { ...words, verified };
+  };
+  return { items: spec.items.map((it) => (it.evidence ? { ...it, evidence: it.evidence.map(resolve) } : it)) };
 }
 
 function displayError(code: DisplayError["code"], path: string, message: string, hint?: string): DisplayError {
@@ -323,13 +346,14 @@ function blockEnvelope(show: ValidShow, provenance: Provenance, revision: number
     level: show.kind === "file" ? "file" : "block",
     kind: show.kind,
     catalog: DISPLAY_CATALOG,
-    spec: show.spec,
+    spec: provenance.spec ?? show.spec,
     fallback: { text: show.fallback },
     source: sourceOf(show, provenance.ids),
     ...(show.title ? { title: show.title } : {}),
     ...(show.caption ? { caption: show.caption } : {}),
     ...(show.placement ? { placement: show.placement } : {}),
     ...(provenance.notes.length ? { notes: provenance.notes } : {}),
+    ...(show.simulated ? { simulated: true } : {}),
     status: "ok",
   } as BlockDisplay | MediaDisplay;
 }
@@ -493,8 +517,7 @@ export function createShowTool(deps: ShowToolDeps): ShowTool {
       return (strings.has("spec") || strings.has("spec.vl")) && atSpec ? leadWith(r, SPEC_AS_OBJECT) : r;
     },
   });
-  const media = [...policy.kinds].some((k) => isMediaKind(k));
-  return { ...tool, jsonSchema: media ? SHOW_MEDIA_JSON_SCHEMA : SHOW_JSON_SCHEMA, ...(SHOW_DECLARED_ARGS ? { declaredArgs: SHOW_DECLARED_ARGS } : {}), settle };
+  return { ...tool, jsonSchema: showJsonSchemaFor(policy.kinds), ...(SHOW_DECLARED_ARGS ? { declaredArgs: SHOW_DECLARED_ARGS } : {}), settle };
 }
 
 /** A metric label from the model's kind: a catalog or host kind as it is, anything else one bucket (low cardinality,

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ConversationEntry, DisplayCaps, DisplayEnvelope, EngineEvent, ToolResultEvent } from "@mlpal/harness-protocol";
-import { CHART_OPTIONAL_MARKS, DISPLAY_LIMITS, gridColumnSchema, kpiTileSchema, validateBlock } from "@mlpal/harness-protocol";
+import { BLOCK_KINDS, CHART_OPTIONAL_MARKS, DISPLAY_LIMITS, gridColumnSchema, kpiTileSchema, validateBlock } from "@mlpal/harness-protocol";
 
 type Js = { type?: unknown; properties?: Record<string, Js>; items?: Js; enum?: unknown[]; required?: string[] };
 import { createShowTool, displayInstructions, foldDisplayHistory, KIND_EXAMPLES, resolveDisplay, type DisplayHistory } from "../src/display";
@@ -366,7 +366,7 @@ describe("Show: refusal and the one repair", () => {
     ["FALLBACK_MISSING", chart({ fallback: undefined })],
     ["FALLBACK_TOO_LONG", chart({ fallback: { text: "1".repeat(8_001) } })],
     ["FALLBACK_UNINFORMATIVE", chart({ fallback: { text: "Stock runs out." } })],
-    ["KIND_UNKNOWN", chart({ kind: "sankey" })],
+    ["KIND_UNKNOWN", chart({ kind: "flame_graph" })],
     ["HOST_OWNED_KIND", chart({ kind: "approval" })],
     ["VALIDATION_FAILED", badChart()],
     ["URL_NOT_ALLOWED", chart({ spec: { vl: { data: { url: "https://x/y.csv" }, mark: "line" } } })],
@@ -489,7 +489,7 @@ describe("which clients get a display policy", () => {
     expect(resolveDisplay(CLI)).toBeNull();
     expect(resolveDisplay({ ...WEB, levels: ["text"] })).toBeNull();
     expect(resolveDisplay({ ...WEB, catalogs: [] })).toBeNull();
-    expect(resolveDisplay({ ...WEB, kinds: ["sankey"] })).toBeNull();
+    expect(resolveDisplay({ ...WEB, kinds: ["flame_graph"] })).toBeNull();
     expect([...resolveDisplay({ ...WEB, kinds: ["grid", "kpis"] })!.kinds]).toEqual(["kpis", "grid"]);
   });
 });
@@ -506,7 +506,7 @@ describe("the display section of the system prompt", () => {
   });
 
   test("each kind's smallest spec in the section is valid, and is shown with when to pick it", () => {
-    const section = displayInstructions(resolveDisplay(WEB)!);
+    const section = displayInstructions(resolveDisplay({ ...WEB, kinds: [...BLOCK_KINDS] })!);
     for (const [kind, spec] of Object.entries(KIND_EXAMPLES)) {
       expect([kind, validateBlock(kind as "chart", spec).ok]).toEqual([kind, true]);
       expect(section).toContain(JSON.stringify(spec));
@@ -725,7 +725,7 @@ describe("capability gating in the engine", () => {
 describe("permissions on the next/ws line", () => {
   test("Show declares its arguments, so a rule that reads arguments can judge a call and an extra key is undeclared", () => {
     const { show } = tool();
-    expect([...(show.declaredArgs ?? [])].sort()).toEqual(["as_of", "block_id", "caption", "fallback", "kind", "notes", "placement", "sources", "spec", "title"]);
+    expect([...(show.declaredArgs ?? [])].sort()).toEqual(["as_of", "block_id", "caption", "fallback", "kind", "notes", "placement", "simulated", "sources", "spec", "title"]);
   });
 
   test("a deny rule refuses Show; recon and a read-only run admit it (read-only, hands pure)", async () => {

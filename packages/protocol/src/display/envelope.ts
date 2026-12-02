@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { chartSpecSchema, gridSpecSchema, kpisSpecSchema } from "./block-schemas.js";
 import { audioSpecSchema, fileSpecSchema, imageSetSpecSchema, imageSpecSchema, videoSpecSchema } from "./media-schemas.js";
+import type { GraphSpec, HypothesesSpec, LogSpec, MatrixSpec, SankeySpec, ScenariosSpec, TreeSpec, WafermapSpec } from "./more-blocks.js";
 import { plainText as plain } from "./fields.js";
 import { BLOCK_ID, DISPLAY_CATALOG, DISPLAY_LIMITS, type DisplayKind } from "./catalog.js";
 
@@ -107,6 +108,9 @@ const common = {
   caption: plain(300).optional(),
   placement: placementSchema.optional(),
   notes: z.array(noteSchema).max(DISPLAY_LIMITS.notes).optional(),
+  /** The data is simulated (a markets HOP's invented prices): the host draws the block in a frame that says so, and
+   *  the fallback says so too (the engine adds the word when the model's text lacks it). */
+  simulated: z.literal(true).optional(),
 };
 
 /** The fallback alone. `repairing`: the block failed validation and the model has one repair; `fallback_only`: the
@@ -121,6 +125,18 @@ const block = <K extends DisplayKind, S extends z.ZodTypeAny>(kind: K, spec: S) 
 export const chartDisplaySchema = block("chart", chartSpecSchema);
 export const kpisDisplaySchema = block("kpis", kpisSpecSchema);
 export const gridDisplaySchema = block("grid", gridSpecSchema);
+/** The later block kinds (more-blocks.ts), offered only to a client that names them. On the wire a later kind's spec
+ *  is only an object, typed as its shape, as a chart's `vl` is a record: `validateBlock` checks it in full before
+ *  anything draws it, so the envelope schema (every client's first page) does not carry eight more grammars. */
+const later = <T>() => z.custom<T>((v) => typeof v === "object" && v !== null && !Array.isArray(v), { message: "a spec is an object" });
+export const matrixDisplaySchema = block("matrix", later<MatrixSpec>());
+export const logDisplaySchema = block("log", later<LogSpec>());
+export const hypothesesDisplaySchema = block("hypotheses", later<HypothesesSpec>());
+export const treeDisplaySchema = block("tree", later<TreeSpec>());
+export const sankeyDisplaySchema = block("sankey", later<SankeySpec>());
+export const graphDisplaySchema = block("graph", later<GraphSpec>());
+export const scenariosDisplaySchema = block("scenarios", later<ScenariosSpec>());
+export const wafermapDisplaySchema = block("wafermap", later<WafermapSpec>());
 /** Media blocks (DISPLAY-PROTOCOL-v0.1-media): a file by its workspace path, never its bytes. */
 export const imageDisplaySchema = block("image", imageSpecSchema);
 export const imageSetDisplaySchema = block("image_set", imageSetSpecSchema);
@@ -131,12 +147,39 @@ export const fileDisplaySchema = z.object({ ...common, level: z.literal("file"),
 
 /** One display, discriminated by `level`, then (for `block`) by `kind`. Validate an incoming one with
  *  `displayEnvelopeSchema`; a block's spec is checked further by `validateBlock` (the allowlist zod cannot state). */
-export const displayEnvelopeSchema = z.union([textDisplaySchema, chartDisplaySchema, kpisDisplaySchema, gridDisplaySchema, imageDisplaySchema, imageSetDisplaySchema, audioDisplaySchema, videoDisplaySchema, fileDisplaySchema]);
+export const displayEnvelopeSchema = z.union([
+  textDisplaySchema,
+  chartDisplaySchema,
+  kpisDisplaySchema,
+  gridDisplaySchema,
+  matrixDisplaySchema,
+  logDisplaySchema,
+  hypothesesDisplaySchema,
+  treeDisplaySchema,
+  sankeyDisplaySchema,
+  graphDisplaySchema,
+  scenariosDisplaySchema,
+  wafermapDisplaySchema,
+  imageDisplaySchema,
+  imageSetDisplaySchema,
+  audioDisplaySchema,
+  videoDisplaySchema,
+  fileDisplaySchema,
+]);
 export type TextDisplay = z.infer<typeof textDisplaySchema>;
 export type ChartDisplay = z.infer<typeof chartDisplaySchema>;
 export type KpisDisplay = z.infer<typeof kpisDisplaySchema>;
 export type GridDisplay = z.infer<typeof gridDisplaySchema>;
-export type BlockDisplay = ChartDisplay | KpisDisplay | GridDisplay;
+export type MatrixDisplay = z.infer<typeof matrixDisplaySchema>;
+export type LogDisplay = z.infer<typeof logDisplaySchema>;
+export type HypothesesDisplay = z.infer<typeof hypothesesDisplaySchema>;
+export type TreeDisplay = z.infer<typeof treeDisplaySchema>;
+export type SankeyDisplay = z.infer<typeof sankeyDisplaySchema>;
+export type GraphDisplay = z.infer<typeof graphDisplaySchema>;
+export type ScenariosDisplay = z.infer<typeof scenariosDisplaySchema>;
+export type WafermapDisplay = z.infer<typeof wafermapDisplaySchema>;
+export type MoreBlockDisplay = MatrixDisplay | LogDisplay | HypothesesDisplay | TreeDisplay | SankeyDisplay | GraphDisplay | ScenariosDisplay | WafermapDisplay;
+export type BlockDisplay = ChartDisplay | KpisDisplay | GridDisplay | MoreBlockDisplay;
 export type ImageDisplay = z.infer<typeof imageDisplaySchema>;
 export type ImageSetDisplay = z.infer<typeof imageSetDisplaySchema>;
 export type AudioDisplay = z.infer<typeof audioDisplaySchema>;

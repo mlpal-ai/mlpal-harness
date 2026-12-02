@@ -4,6 +4,7 @@
  * the package root re-exports it too, for the engine and yodex.
  */
 export { blockRows, validateBlock } from "./blocks.js";
+export { moreBlockCost } from "./more-checks.js";
 export { fallbackInputSchema, type FallbackInput } from "./fallback.js";
 export * from "./show.js";
 export { chartCost, type ChartCostCheck } from "./cost.js";
