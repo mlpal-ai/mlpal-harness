@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type ServerCapability, VOICE_INPUT_MAX_BYTES, VOICE_INPUT_MAX_SECONDS, VOICE_INPUT_PATH, VOICE_INPUT_TYPES, type VoiceInputFailure, type VoiceInputText } from "../src/index";
+import { type ServerCapability, VOICE_INPUT_DURATION_HEADER, VOICE_INPUT_DURATION_SLACK_MS, VOICE_INPUT_MAX_BYTES, VOICE_INPUT_MAX_SECONDS, VOICE_INPUT_PATH, VOICE_INPUT_TYPES, type VoiceInputFailure, type VoiceInputText } from "../src/index";
 
 describe("voice_input (one short recording in, its words out; additive)", () => {
   test("a serve with capability voice_input answers the words or a typed failure", () => {
@@ -16,5 +16,7 @@ describe("voice_input (one short recording in, its words out; additive)", () => 
     expect(VOICE_INPUT_MAX_BYTES).toBeGreaterThanOrEqual((VOICE_INPUT_MAX_SECONDS * 128_000) / 8);
     expect(VOICE_INPUT_TYPES).toContain("audio/webm");
     expect(VOICE_INPUT_TYPES).toContain("audio/mp4");
+    expect(VOICE_INPUT_DURATION_HEADER).toBe("x-recording-ms");
+    expect(VOICE_INPUT_DURATION_SLACK_MS).toBeLessThan(VOICE_INPUT_MAX_SECONDS * 1000);
   });
 });

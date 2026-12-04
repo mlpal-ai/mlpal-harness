@@ -6,7 +6,7 @@
 
 - `ServerCapability` gains `voice_input` (`voice-input.ts`): `POST voice-input` beside the page, behind the same cookie
   as `attachments/`, takes one short recording (`VOICE_INPUT_TYPES`, at most `VOICE_INPUT_MAX_BYTES`; a client records
-  at most `VOICE_INPUT_MAX_SECONDS`) and answers `VoiceInputText`, or a `VoiceInputFailure` whose `code` says why. The
+  at most `VOICE_INPUT_MAX_SECONDS`, and may say how long it is in `VOICE_INPUT_DURATION_HEADER`) and answers `VoiceInputText`, or a `VoiceInputFailure` whose `code` says why. The
   serve transcribes with its own gateway credential; the page never holds one. Offered only while the serve can
   transcribe, on the person's own workspace.
 
