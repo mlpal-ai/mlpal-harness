@@ -21,7 +21,7 @@ import { BLOCK_ID } from "./catalog.js";
 export const replacesInputSchema = z
   .string()
   .regex(BLOCK_ID)
-  .describe("optional: the block_id of an earlier block this one takes the place of (a chart redrawn as a table); to change a block, Show it again with its own block_id instead");
+  .describe("an earlier block_id this block takes the place of; to change a block, reuse its own block_id");
 
 /** The envelope's: what the engine checked this block replaced. */
 export const replacesSchema = z.object({ block_id: z.string().regex(BLOCK_ID), revision: z.number().int().positive() }).strict();
