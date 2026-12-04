@@ -156,3 +156,32 @@ describe("audio, video and file blocks", () => {
     expect(displayEnvelopeSchema.safeParse({ ...env, level: "block" }).success).toBe(false);
   });
 });
+
+describe("made_by.from: the images one was made from (the engine's record, never the model's)", () => {
+  const parent = { media: { path: "uploads/tent.jpg", mime: "image/jpeg", bytes: 2_048, sha256: "b".repeat(64) }, width: 800, height: 600 };
+  const envelope = (from: unknown) => ({
+    v: 1, block_id: "hero", revision: 1, op: "snapshot", level: "block", kind: "image", catalog: "harness.v1/1",
+    spec: { media: { path: PNG.path, mime: "image/png", bytes: 1, sha256: "a".repeat(64) }, alt: "a", width: 1536, height: 1024, animated: false, made_by: { kind: "generated", model: "m", prompt: "p", from } },
+    fallback: { text: "a" }, source: { by: "engine" }, status: "ok",
+  });
+
+  test("the wire takes one to four checked files, sides optional", () => {
+    expect(displayEnvelopeSchema.safeParse(envelope([parent])).success).toBe(true);
+    expect(displayEnvelopeSchema.safeParse(envelope([{ media: parent.media }])).success).toBe(true);
+    expect(displayEnvelopeSchema.safeParse(envelope([parent, parent, parent, parent])).success).toBe(true);
+  });
+
+  test("none, five, a bad hash, an extra field or an uploaded made_by with it are refused", () => {
+    expect(displayEnvelopeSchema.safeParse(envelope([])).success).toBe(false);
+    expect(displayEnvelopeSchema.safeParse(envelope(Array(5).fill(parent))).success).toBe(false);
+    expect(displayEnvelopeSchema.safeParse(envelope([{ ...parent, media: { ...parent.media, sha256: "nope" } }])).success).toBe(false);
+    expect(displayEnvelopeSchema.safeParse(envelope([{ ...parent, url: "https://x.test/a.png" }])).success).toBe(false);
+    const uploaded = envelope([parent]);
+    (uploaded.spec as { made_by: unknown }).made_by = { kind: "uploaded", by: "person", from: [parent] };
+    expect(displayEnvelopeSchema.safeParse(uploaded).success).toBe(false);
+  });
+
+  test("a model's Show cannot claim it", () => {
+    expect(faults(check(image({ spec: { path: PNG.path, alt: "a", made_by: { kind: "generated", model: "m", prompt: "p", from: [parent] } } })))).toEqual(["VALIDATION_FAILED spec.made_by.from"]);
+  });
+});
