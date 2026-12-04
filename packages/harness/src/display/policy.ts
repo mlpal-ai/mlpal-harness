@@ -1,5 +1,7 @@
 import { AUDIO_MIME_TYPES, BLOCK_KINDS, CHART_OPTIONAL_MARKS, DEFAULT_BLOCK_KINDS, DISPLAY_CATALOG, DISPLAY_LIMITS, EXPR_FUNCTIONS, EXPR_LIMITS, IMAGE_MIME_TYPES, VIDEO_MIME_TYPES, isMediaKind, MEDIA_KINDS, MORE_LIMITS, WHATIF_LIMITS, type BlockKind, type DisplayCaps, type DisplayKind, type MediaKind } from "@mlpal/harness-protocol";
 
+import { APP_INSTRUCTIONS, type AppsHost, type AppsPolicy, resolveApps } from "./apps";
+
 /**
  * What this engine shows a run's client (DISPLAY-PROTOCOL-v0 §4.2): the block kinds it draws. Only a client that
  * declares the `block` level and catalog `harness.v1/1`, and draws at least one of its kinds, gets a policy; any other
@@ -16,11 +18,13 @@ export interface DisplayPolicy {
   formats?: ReadonlySet<string>;
   /** The optional chart marks the client named in `run.display.marks` (arc): offered, and admitted by Show, only then. */
   marks: ReadonlySet<string>;
+  /** W3-A: the client draws the `app` level, and what may run in it here (apps.ts). */
+  apps?: AppsPolicy;
 }
 
 /** `media`: the engine can read this run's workspace files (local hands), so a media kind can be checked. A media kind
  *  is offered only then, and only to a client that names it in `kinds` and declares `media` with a type it takes. */
-export function resolveDisplay(caps: DisplayCaps, opts: { media?: boolean } = {}): DisplayPolicy | null {
+export function resolveDisplay(caps: DisplayCaps, opts: { media?: boolean; apps?: AppsHost } = {}): DisplayPolicy | null {
   // a client that names no kinds draws the first wave; a later kind only when named, as a media kind
   const kinds = new Set<DisplayKind>(caps.kinds ? BLOCK_KINDS.filter((k) => caps.kinds!.includes(k)) : DEFAULT_BLOCK_KINDS);
   const formats = caps.media ? new Set(caps.media.formats) : null;
@@ -39,7 +43,8 @@ export function resolveDisplay(caps: DisplayCaps, opts: { media?: boolean } = {}
   if (!caps.levels.includes("block") || !caps.catalogs.includes(DISPLAY_CATALOG) || kinds.size === 0) return null;
   const media = [...kinds].some((k) => isMediaKind(k));
   const marks = new Set<string>(CHART_OPTIONAL_MARKS.filter((m) => caps.marks?.includes(m)));
-  return { client: caps.client, viewport: caps.viewport, kinds, marks, ...(media && formats ? { formats } : {}) };
+  const apps = resolveApps(caps, opts.apps);
+  return { client: caps.client, viewport: caps.viewport, kinds, marks, ...(media && formats ? { formats } : {}), ...(apps ? { apps } : {}) };
 }
 
 /** The smallest valid spec of each kind, shown to the model (a test holds each to validateBlock). */
@@ -155,5 +160,6 @@ export function displayInstructions(p: DisplayPolicy): string {
     "Data that is simulated or invented (simulated prices, a test run): set simulated: true, and say so in the fallback.",
     "A refusal lists every fault with a path and a hint: fix them all and call Show again with the same block_id, once.",
     ...(p.viewport === "phone" ? ["This person is on a phone: prefer one series, at most four grid columns and short labels."] : []),
+    ...(p.apps?.model.allowed ? ["", APP_INSTRUCTIONS] : []),
   ].join("\n");
 }

@@ -52,6 +52,7 @@ import type { Effort } from "../gateway/client";
 import type { InboxConsume, Store } from "../store/types";
 import { runTool, type ToolRegistry } from "../tools/registry";
 import { createShowTool, displayInstructions, foldDisplayHistory, localMediaProbe, resolveDisplay, SHOW_TOOL, type DisplayPolicy, type ShowTool } from "../display";
+import { type AppsHost, type McpAppResult, sendableApp, widgetEnvelope } from "../display/apps";
 import type { ExecPolicy, Tool, ToolContext, ToolResult } from "../tools/types";
 import { effectiveEntries, loadMessages } from "./messages";
 import { EventTooLargeError } from "../store/errors";
@@ -257,6 +258,10 @@ export interface AgentConfig {
    *  after the host's tool filter (a HOP's allowlist does not remove it; a deny rule refuses it) until the HOP `ui:`
    *  slice lets an author narrow display. */
   display?: DisplayCaps;
+  /** W3-A: where this engine runs, for the app policy (display/apps.ts): the HOP's `ui.apps` and whether this is a
+   *  hosted page. Absent: a person's own workspace with no HOP setting (author widgets and model-written apps on, for a
+   *  client that draws the `app` level). */
+  apps?: AppsHost;
   /** E-17: which sandbox confines this session's commands, as the host started it. Carried on `system/init` (and so
    *  into the conversation) and on run.completed; the engine never derives it. */
   sandbox?: SandboxRecord;
@@ -748,7 +753,7 @@ export class AgentSession {
     this.maxTurns = cfg.maxTurns ?? 50;
     // a media kind needs the workspace's files on this machine (local hands); a host without them never offers one
     const localFiles = (cfg.tools.handsRestriction ?? ["local"]).includes("local");
-    const policy = cfg.display ? resolveDisplay(cfg.display, { media: localFiles }) : null;
+    const policy = cfg.display ? resolveDisplay(cfg.display, { media: localFiles, ...(cfg.apps ? { apps: cfg.apps } : {}) }) : null;
     this.displayPolicy = policy;
     this.tools = policy ? this.withShow(policy) : cfg.tools;
     this.systemPrompt = policy ? `${cfg.systemPrompt}\n\n${displayInstructions(policy)}` : cfg.systemPrompt;
@@ -765,10 +770,16 @@ export class AgentSession {
 
   /** The envelopes a tool's result may carry to this run's client: only what it declared it draws (a GenerateImage
    *  image to a client without the image kind is dropped; its text still reaches the step). */
-  private drawable(display: DisplayEnvelope[] | undefined): DisplayEnvelope[] | undefined {
+  private drawable(display: DisplayEnvelope[] | undefined, app?: McpAppResult, toolUseId?: string): DisplayEnvelope[] | undefined {
     const policy = this.displayPolicy;
-    if (!display || !policy) return undefined;
-    const kept = display.filter((e) => e.level === "text" || policy.kinds.has(e.kind));
+    if (!policy) return undefined;
+    const kept = (display ?? []).filter((e) => e.level === "text" || (e.level === "app" ? policy.apps !== undefined : policy.kinds.has(e.kind)));
+    // W3-A: an author widget, for a client that draws apps: sent whole where the policy allows it, else withheld.
+    const widget = app && policy.apps && toolUseId ? sendableApp(widgetEnvelope(app, toolUseId, policy.apps)) : undefined;
+    if (widget) {
+      (this.cfg.metrics ?? noopMetrics).increment("display.emitted", 1, { level: "app", kind: "mcp_app", source: "mcp", status: widget.status });
+      kept.push(widget);
+    } else if (app && policy.apps) (this.cfg.metrics ?? noopMetrics).increment("display.app_dropped", 1, { reason: "over_caps" });
     return kept.length ? kept : undefined;
   }
 
@@ -2126,7 +2137,7 @@ export class AgentSession {
       log.warn("resume: a tool's recovery failed", { tool: tu.name, toolUseId: tu.id, error: (e as Error).message });
       return { type: "tool_result", toolUseId: tu.id, toolName: tu.name, content: `${INTERRUPTED_TOOL_RESULT}\n(its recovery failed: ${(e as Error).message.slice(0, 200)})`, isError: true, ts: now() };
     }
-    const display = this.drawable(res.meta?.display);
+    const display = this.drawable(res.meta?.display, res.meta?.mcpApp, tu.id);
     const raw = res.content;
     const content = res.meta?.displayText ?? (typeof raw === "string" ? raw : summarizeBlocks(raw));
     return { type: "tool_result", toolUseId: tu.id, toolName: tu.name, content, ...(typeof raw === "string" ? {} : { blocks: raw }), ...(display ? { display } : {}), isError: res.isError ?? false, ts: now() };
@@ -2425,7 +2436,7 @@ export class AgentSession {
       diff = res.meta?.diff;
       refusal = res.meta?.refusal;
       sandboxRefusal = res.meta?.sandboxRefusal;
-      display = this.drawable(res.meta?.display);
+      display = this.drawable(res.meta?.display, res.meta?.mcpApp, tu.id);
       displayText = res.meta?.displayText;
       // An ALLOWED call is observed only now: a tool's own boundary (roots) can still refuse it,
       // and the trace must record the effective outcome, not the cascade's permission.
