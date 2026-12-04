@@ -9,6 +9,7 @@ import type { AskOutcome, AskQuestion } from "./questions.js";
 import type { EngineEvent, ModelRefusal, PolicyNoVerdict, SDKMessage } from "./sdk.js";
 import type { ToolsAdminClientMessage, ToolsAdminErrorCode, ToolsAdminServerMessage } from "./tools-admin.js";
 import type { MemoryClientMessage, MemoryErrorCode, MemoryServerMessage } from "./memory.js";
+import type { UiStateClientMessage, UiStateErrorCode, UiStateServerMessage } from "./ui-state.js";
 import type { Usage } from "./usage.js";
 
 /**
@@ -117,6 +118,8 @@ export type ServerCapability =
   | "memory_correct" // W2-K (memory.ts): memory_correct / memory_corrections; the serve corrects with its own memory credential
   | "viewer" // 0.32.0: under "principal", the front's signed X-Harness-Viewer claim is verified and `ready.viewer` names the publication's author
   | "session_search" // 0.33.0: GET session-search beside the page, behind the same cookie: the sessions' words, a bounded page at a time (session-search.ts)
+  | "session_canvas" // W3-C (ui-state.ts): get_canvas / set_canvas, what a person chose about a session's canvas, kept beside it
+  | "home_overlay" // W3-C (ui-state.ts): get_home_overlay / set_home_overlay, the person's own layer over a HOP's home
   | "attachment_files"; // 0.29.0: run.blocks' inline images and PDFs are kept in the workspace's uploads/ and the history carries an upload reference (content.ts uploadSourceSchema); the bytes are at attachments/<sha256> beside the page, behind the same cookie
 
 /** 0.22.0: a schedule as a client writes it (SCHEDULES-WIRE.md §1). `cadence`: `every <dur>` | `daily@HH:MM` | a
@@ -655,7 +658,9 @@ export type ClientMessage =
   | { type: "deliver_mail"; sessionId: string; message: PeerMessage }
   /** tools-admin (capability "tools_admin"): tools-admin.ts. */
   | ToolsAdminClientMessage
-  | MemoryClientMessage;
+  | MemoryClientMessage
+  /** W3-C (capabilities "session_canvas", "home_overlay"): ui-state.ts. */
+  | UiStateClientMessage;
 
 export type ServerMessage =
   | {
@@ -804,6 +809,8 @@ export type ServerMessage =
   /** tools-admin (capability "tools_admin"): tools-admin.ts. */
   | ToolsAdminServerMessage
   | MemoryServerMessage
+  /** W3-C (capabilities "session_canvas", "home_overlay"): ui-state.ts. */
+  | UiStateServerMessage
   | {
       type: "error";
       message: string;
@@ -855,7 +862,9 @@ export type ErrorCode =
   /** tools-admin (capability "tools_admin"): tools-admin.ts. */
   | ToolsAdminErrorCode
   /** W2-K (capability "memory_correct"): a memory message the serve could not read; the message names the field. */
-  | MemoryErrorCode;
+  | MemoryErrorCode
+  /** W3-C (capabilities "session_canvas", "home_overlay"): ui-state.ts. */
+  | UiStateErrorCode;
 
 /** P2 1.1 (capability "queue"): the run was queued on the session's inbox behind another holder's turn. `position` is
  *  the store's (1 = next to run; answers to open asks go first), null when the item no longer waits (a replay of one

@@ -155,6 +155,14 @@ describe("HomeResolver", () => {
     expect(new HomeResolver({ scripts: "not_trusted", hop: { ...HOP, ui }, run: goodRunner(), cacheDir: cache, now }).view()).toEqual({ hop: "mlpal@0.3.0", starters: ["Hi"], headline: "Your MLPal at a glance", blocks: [], scripts: "not_trusted" });
   });
 
+  test("W3-C: the author's personalise rules ride on the view, with scripts or without", () => {
+    const ui: HopUi = { starters: ["Hi"], home: { blocks: [block("hops")] }, personalise: { allow: ["keep"], lock: ["hops"] } };
+    const run = tableRunner({ hops: () => new Promise(() => {}) });
+    expect(new HomeResolver({ scripts: "run", hop: { ...HOP, ui }, run, cacheDir: cache, now }).get().personalise).toEqual({ allow: ["keep"], lock: ["hops"] });
+    expect(new HomeResolver({ scripts: "off", hop: { ...HOP, ui: { ...ui, personalise: false } }, run, cacheDir: cache, now }).view().personalise).toBe(false);
+    expect("personalise" in new HomeResolver({ scripts: "run", hop: { ...HOP, ui: { starters: [], home: { blocks: [block("hops")] } } }, run, cacheDir: cache, now }).get()).toBe(false);
+  });
+
   test("round 2: a script printing another kind than declared: kind_mismatch, its last good block kept, stale; a cached one dropped", async () => {
     let next = () => ok(output("hops"));
     const kinded = { ...block("hops"), kind: "kpis" as const };

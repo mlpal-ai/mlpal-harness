@@ -16,6 +16,7 @@ import {
   type DisplayError,
   type DisplaySource,
   type Evidence,
+  type Replaces,
   type HypothesesSpec,
   type Note,
   type TextDisplay,
@@ -330,13 +331,25 @@ function sessionFaults(blockId: string, history: DisplayHistory, state: ShowStat
 function checkSession(check: ShowCheck, history: DisplayHistory, state: ShowState): Outcome {
   const id = check.ok ? check.show.block_id : check.block_id;
   const limits = id ? sessionFaults(id, history, state).slice(0, 1) : [];
-  if (check.ok && !limits.length) return { ok: true, show: check.show, provenance: resolveProvenance(check.show, history, state) };
-  const errors = [...(check.ok ? [] : check.errors), ...limits];
+  const replace = check.ok ? replacesFaults(check.show, history, state) : [];
+  if (check.ok && !limits.length && !replace.length) return { ok: true, show: check.show, provenance: resolveProvenance(check.show, history, state) };
+  const errors = [...(check.ok ? [] : check.errors), ...limits, ...replace];
   if (limits.length) return { ok: false, error: errors[0]!, errors };
+  // a replaces that names no block is the model's to repair: the person sees the fallback meanwhile
+  if (check.ok) return { ok: false, error: errors[0]!, errors, block_id: check.show.block_id, fallback: check.show.fallback };
   return check as Extract<ShowCheck, { ok: false }>;
 }
 
-function blockEnvelope(show: ValidShow, provenance: Provenance, revision: number): BlockDisplay | MediaDisplay {
+/** W3-C (protocol display/replace.ts): `replaces` names an earlier block of this session, never the block itself. */
+function replacesFaults(show: ValidShow, history: DisplayHistory, state: ShowState): DisplayError[] {
+  const r = show.replaces;
+  if (r === undefined) return [];
+  if (r === show.block_id) return [displayError("VALIDATION_FAILED", "replaces", "replaces names this block itself", "to change a block, Show it again with its own block_id and leave replaces out")];
+  if (state.revisionOf(r, history) === 0) return [displayError("VALIDATION_FAILED", "replaces", `${r} is not a block this session showed`, "give the block_id of a block already shown, or leave replaces out")];
+  return [];
+}
+
+function blockEnvelope(show: ValidShow, provenance: Provenance, revision: number, replaces?: Replaces): BlockDisplay | MediaDisplay {
   return {
     v: 1,
     block_id: show.block_id,
@@ -354,6 +367,7 @@ function blockEnvelope(show: ValidShow, provenance: Provenance, revision: number
     ...(show.placement ? { placement: show.placement } : {}),
     ...(provenance.notes.length ? { notes: provenance.notes } : {}),
     ...(show.simulated ? { simulated: true } : {}),
+    ...(replaces ? { replaces } : {}),
     status: "ok",
   } as BlockDisplay | MediaDisplay;
 }
@@ -384,8 +398,10 @@ export function createShowTool(deps: ShowToolDeps): ShowTool {
     const repaired = state.failuresOf(show.block_id) > 0;
     state.succeed(show.block_id);
     if (repaired) metrics.increment("display.repair", 1, { outcome: "repaired" });
+    // the replaced block's newest revision, read before this block takes a revision of its own
+    const replaces = show.replaces ? { block_id: show.replaces, revision: state.revisionOf(show.replaces, history) } : undefined;
     const revision = state.nextRevision(show.block_id, history);
-    const envelope = blockEnvelope(show, provenance, revision);
+    const envelope = blockEnvelope(show, provenance, revision, replaces);
     for (const st of provenance.states) metrics.increment("display.sources", 1, { state: st });
     const unknown = provenance.states.filter((st) => st === "unverified" || st === "dropped").length;
     if (unknown) metrics.increment("display.notices", 1, { code: "SOURCE_UNKNOWN" });
@@ -393,7 +409,7 @@ export function createShowTool(deps: ShowToolDeps): ShowTool {
     metrics.increment("display.emitted", 1, { level: "block", kind: show.kind, source: "model" });
     metrics.histogram("display.bytes", bytes, { level: "block", kind: show.kind });
     log.info("display shown", { block_id: show.block_id, kind: show.kind, level: "block", revision, bytes });
-    const where = show.placement?.surface === "canvas" ? "on the canvas" : "in the thread";
+    const where = `${show.placement?.surface === "canvas" ? "on the canvas" : "in the thread"}${replaces ? `, in place of ${replaces.block_id}` : ""}`;
     const notice = unknown
       ? `\nSOURCE_UNKNOWN (a notice, not an error): ${unknown === 1 ? "1 source is not a tool call" : `${unknown} sources are not tool calls`} of this session, so ${unknown === 1 ? "it is" : "they are"} shown as unverified.`
       : "";

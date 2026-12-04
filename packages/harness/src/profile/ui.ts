@@ -1,6 +1,6 @@
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { BLOCK_ID, CONTROL, HOME_BLOCK_KINDS, HOME_LIMITS, HOP_UI_DETAILS, type HomeBlockKind, type HopUiDetail, type HopUiView } from "@mlpal/harness-protocol";
+import { BLOCK_ID, CONTROL, HOME_BLOCK_KINDS, HOME_LIMITS, HOP_UI_DETAILS, PERSONALISE_ALLOW, type HomeBlockKind, type HomePersonalise, type HopUiDetail, type HopUiView } from "@mlpal/harness-protocol";
 import { z } from "zod";
 
 /**
@@ -49,6 +49,26 @@ const detailSchema = z.preprocess(
   z.enum(HOP_UI_DETAILS, { errorMap: () => ({ message: "detail is summary, steps or developer (full is developer): the most a hosted user of this HOP may choose to see" }) }),
 );
 
+/** W3-C (protocol ui-state.ts): what a person may change on the home. `false` keeps the home the author's alone;
+ *  `allow` absent allows every change; `lock` names home blocks a person can neither hide nor move. */
+const personaliseObject = z
+  .object({
+    allow: z
+      .array(z.enum(PERSONALISE_ALLOW, { errorMap: () => ({ message: `personalise.allow lists ${PERSONALISE_ALLOW.join(", ")}` }) }))
+      .refine((l) => new Set(l).size === l.length, "personalise.allow lists a change twice")
+      .optional(),
+    lock: z.array(z.string().regex(BLOCK_ID, "personalise.lock names home block ids")).max(HOME_LIMITS.blocks).optional(),
+  })
+  .strict();
+/** Not a zod union, whose refusal would say only "Invalid input": the object's faults keep their paths and words. */
+const personaliseSchema = z.unknown().transform((v, ctx): false | z.infer<typeof personaliseObject> => {
+  if (v === false) return false;
+  const r = personaliseObject.safeParse(v);
+  if (r.success) return r.data;
+  for (const issue of r.error.issues) ctx.addIssue({ ...issue, code: z.ZodIssueCode.custom, message: issue.message });
+  return z.NEVER;
+});
+
 export const uiSchema = z
   .object({
     starters: z
@@ -68,8 +88,14 @@ export const uiSchema = z
       .strict()
       .optional(),
     detail: detailSchema.optional(),
+    personalise: personaliseSchema.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((ui, ctx) => {
+    const lock = ui.personalise ? (ui.personalise.lock ?? []) : [];
+    const ids = new Set(ui.home?.blocks.map((b) => b.id) ?? []);
+    for (const [i, id] of lock.entries()) if (!ids.has(id)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["personalise", "lock", i], message: `personalise.lock names ${id}, which is not a home block` });
+  });
 
 export type UiSection = z.infer<typeof uiSchema>;
 
@@ -103,6 +129,8 @@ export interface HopUi {
   starters: string[];
   home?: { headline?: string; blocks: HopUiBlock[] };
   detail?: HopUiDetail;
+  /** Normalised: `allow` and `lock` always present when it is not `false`. */
+  personalise?: HomePersonalise;
 }
 
 /** Whether `abs` is strictly inside `root`, by its text and after links (a path that does not resolve: by its text). */
@@ -164,7 +192,14 @@ export function resolveUi(value: string | UiSection, dir: string, confine: (abs:
     return { id: b.id, title: b.title, script: b.script, scriptPath, refresh: b.refresh, refreshMs: refreshMinutes(b.refresh)! * 60_000, ...(b.kind ? { kind: b.kind } : {}) };
   });
   const headline = section.home?.headline;
-  return { starters: section.starters, ...(blocks ? { home: { ...(headline !== undefined ? { headline } : {}), blocks } } : {}), ...(section.detail ? { detail: section.detail } : {}) };
+  const p = section.personalise;
+  const personalise: HomePersonalise | undefined = p === undefined ? undefined : p === false ? false : { allow: p.allow ?? [...PERSONALISE_ALLOW], lock: p.lock ?? [] };
+  return {
+    starters: section.starters,
+    ...(blocks ? { home: { ...(headline !== undefined ? { headline } : {}), blocks } } : {}),
+    ...(section.detail ? { detail: section.detail } : {}),
+    ...(personalise !== undefined ? { personalise } : {}),
+  };
 }
 
 /** How a script is started, by extension; any other file is run itself. */
@@ -186,5 +221,6 @@ export function describeUi(ui: HopUi): HopUiView {
       ? { home: { ...(ui.home.headline !== undefined ? { headline: ui.home.headline } : {}), blocks: ui.home.blocks.map((b) => ({ id: b.id, title: b.title, script: b.script, refresh: b.refresh, ...(b.kind ? { kind: b.kind } : {}) })) } }
       : {}),
     ...(ui.detail ? { detail: ui.detail } : {}),
+    ...(ui.personalise !== undefined ? { personalise: ui.personalise === false ? false : { allow: [...ui.personalise.allow], lock: [...ui.personalise.lock] } } : {}),
   };
 }

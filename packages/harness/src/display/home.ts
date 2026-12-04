@@ -156,7 +156,8 @@ export class HomeResolver {
   view(): HomeView {
     const starters = [...(this.opts.hop.ui?.starters ?? [])];
     const headline = this.opts.hop.ui?.home?.headline;
-    const head = { hop: this.hopLabel, starters, ...(headline !== undefined ? { headline } : {}) };
+    const personalise = this.opts.hop.ui?.personalise;
+    const head = { hop: this.hopLabel, starters, ...(headline !== undefined ? { headline } : {}), ...(personalise !== undefined ? { personalise } : {}) };
     if (this.opts.scripts !== "run") return { ...head, blocks: [], scripts: this.opts.scripts };
     this.loadCache();
     return { ...head, blocks: this.blocks.map((b) => this.item(b)) };

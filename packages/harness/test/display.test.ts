@@ -269,6 +269,44 @@ describe("Show: provenance is verified when it can be, never a gate (real-model 
   });
 });
 
+describe("Show: replaces (W3-C): a new block in an earlier one's place", () => {
+  test("replaces names a block of this session: the envelope says which revision it replaced; the model reads where", async () => {
+    const { call } = tool(WEB, history({ revisions: new Map([["fig-1", 3]]) }));
+    const r = await call(chart({ block_id: "tbl-1", replaces: "fig-1", placement: { surface: "canvas" } }));
+    expect(r.isError).toBeUndefined();
+    expect(r.meta?.display?.[0]).toMatchObject({ block_id: "tbl-1", revision: 1, replaces: { block_id: "fig-1", revision: 3 } });
+    expect(modelText(r)).toBe("Shown tbl-1 r1 (chart) on the canvas, in place of fig-1.");
+  });
+
+  test("a block shown earlier in the same turn can be replaced (its revision is the engine's own)", async () => {
+    const { call } = tool();
+    await call(chart());
+    await call(chart());
+    expect((await call(chart({ block_id: "fig-2", replaces: "fig-1" }))).meta?.display?.[0]?.replaces).toEqual({ block_id: "fig-1", revision: 2 });
+  });
+
+  test("refused, with the fallback shown meanwhile: a replaces naming no block of the session, or the block itself", async () => {
+    for (const [replaces, words] of [["fig-9", "fig-9 is not a block this session showed"], ["fig-1", "replaces names this block itself"]] as const) {
+      const { call } = tool();
+      const r = await call(chart({ replaces }));
+      expect(r.isError).toBe(true);
+      expect(errorOf(r)).toMatchObject({ error: "VALIDATION_FAILED", path: "replaces" });
+      expect(modelText(r)).toContain(words);
+      expect(r.meta?.display?.[0]).toMatchObject({ block_id: "fig-1", level: "text", status: "repairing", fallback: { text: FALLBACK } });
+    }
+  });
+
+  test("a replaces that is not a block id is a shape fault at replaces", async () => {
+    const { call } = tool(WEB, history({ revisions: new Map([["fig-1", 1]]) }));
+    const r = await call(chart({ block_id: "fig-2", replaces: "Fig 1" }));
+    expect(errorOf(r)).toMatchObject({ error: "VALIDATION_FAILED", path: "replaces" });
+  });
+
+  test("the model's schema offers replaces", () => {
+    expect((SHOW_JSON_SCHEMA as Js).properties?.replaces?.type).toBe("string");
+  });
+});
+
 describe("Show: refusal and the one repair", () => {
   test("a refused block: a typed error for the model; the person sees the fallback meanwhile", async () => {
     const { call, metrics } = tool();
@@ -725,7 +763,7 @@ describe("capability gating in the engine", () => {
 describe("permissions on the next/ws line", () => {
   test("Show declares its arguments, so a rule that reads arguments can judge a call and an extra key is undeclared", () => {
     const { show } = tool();
-    expect([...(show.declaredArgs ?? [])].sort()).toEqual(["as_of", "block_id", "caption", "fallback", "kind", "notes", "placement", "simulated", "sources", "spec", "title"]);
+    expect([...(show.declaredArgs ?? [])].sort()).toEqual(["as_of", "block_id", "caption", "fallback", "kind", "notes", "placement", "replaces", "simulated", "sources", "spec", "title"]);
   });
 
   test("a deny rule refuses Show; recon and a read-only run admit it (read-only, hands pure)", async () => {

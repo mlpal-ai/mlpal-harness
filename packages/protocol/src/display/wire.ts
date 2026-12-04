@@ -7,6 +7,7 @@
 export * from "./catalog.js";
 export { arrived, asDisplayError, displayPath, type DisplayCheck, type DisplayError, type DisplayErrorCode } from "./errors.js";
 export * from "./envelope.js";
+export * from "./replace.js";
 export * from "./block-schemas.js";
 export * from "./more-blocks.js";
 export * from "./whatif.js";
