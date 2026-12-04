@@ -37,11 +37,11 @@ function show(r){var s=r&&r.structuredContent;if(s&&typeof s.count==="number")do
 addEventListener("message",function(e){var m=e.data;if(!m||m.jsonrpc!=="2.0")return;
  if(m.id!==undefined&&pending[m.id]){var p=pending[m.id];delete pending[m.id];m.error?p.rej(m.error):p.res(m.result);return;}
  if(m.method==="ui/notifications/tool-result")show(m.params);});
-req("ui/initialize",{appInfo:{name:"counter",version:"1.0"},appCapabilities:{},protocolVersion:"2026-01-26"}).then(function(){note("ui/notifications/initialized",{});note("ui/notifications/size-changed",{height:document.documentElement.scrollHeight});});
+req("ui/initialize",{appInfo:{name:"counter",version:"1.0"},appCapabilities:{},protocolVersion:"2026-01-26"}).then(function(){note("ui/notifications/initialized",{});note("ui/notifications/size-changed",{height:Math.ceil(document.documentElement.getBoundingClientRect().height)});});
 document.getElementById("refresh").onclick=function(){req("tools/call",{name:"get_count",arguments:{}}).then(show,function(e){document.getElementById("log").textContent="refused: "+e.message;});};
 document.getElementById("reset").onclick=function(){req("tools/call",{name:"reset_counter",arguments:{to:0}}).then(show,function(e){document.getElementById("log").textContent="refused: "+e.message;});};
-document.getElementById("ask").onclick=function(){req("ui/message",{role:"user",content:[{type:"text",text:"Why is the counter at "+document.getElementById("n").textContent+"?"}]});};
-document.getElementById("link").onclick=function(){req("ui/open-link",{url:"https://example.com/counter-docs"});};
+document.getElementById("ask").onclick=function(){req("ui/message",{role:"user",content:[{type:"text",text:"Why is the counter at "+document.getElementById("n").textContent+"?"}]}).catch(function(){});};
+document.getElementById("link").onclick=function(){req("ui/open-link",{url:"https://example.com/counter-docs"}).catch(function(){});};
 </script>${big ? `<!--${"x".repeat(300 * 1024)}-->` : ""}</body></html>`;
 
 function result(id, r) {
