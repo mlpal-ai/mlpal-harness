@@ -81,7 +81,7 @@ interface RawMcpTool {
 
 /** What an author widget's call through the host found: the result, or why it did not run. */
 export type AppCallOutcome =
-  | { ok: true; result: AppToolResult }
+  | { ok: true; result: AppToolResult; text: string }
   | { ok: false; code: "unknown_tool" | "not_for_apps" | "unavailable" | "too_large"; message: string };
 
 function renderContent(content: unknown): string {
@@ -260,22 +260,20 @@ export class McpManager {
     };
   }
 
-  /** W3-A: call a server's tool for its widget (MCP Apps `tools/call` through the host). The caller has checked who may
-   *  ask and that a person allowed anything not read-only; this checks the server lets widgets call it. */
-  async callForApp(server: string, tool: string, args: Record<string, unknown>): Promise<AppCallOutcome> {
+  /** W3-A: call a server's tool for its widget (MCP Apps `tools/call` through the host), through the same wrapper a
+   *  model's call goes through (the host's per-call `_meta`, timeouts, a dead server as an error). The caller has run
+   *  the hooks and checked who may ask and that a person allowed anything not read-only; this checks the server lets
+   *  widgets call it. */
+  async callForApp(server: string, tool: string, args: Record<string, unknown>, ctx: ToolContext): Promise<AppCallOutcome> {
     const info = this.appTool(server, tool);
-    const client = this.clientByName.get(server);
-    if (!info) return { ok: false, code: "unknown_tool", message: `${server} has no tool ${tool}` };
+    const wrapped = this.toolsByServer.get(server)?.get(tool);
+    if (!info || !wrapped) return { ok: false, code: "unknown_tool", message: `${server} has no tool ${tool}` };
     if (!info.app) return { ok: false, code: "not_for_apps", message: `${server} keeps ${tool} from its widgets` };
-    if (!client || this.statuses.get(server)?.ok === false) return { ok: false, code: "unavailable", message: `${server} is not connected` };
-    try {
-      const res = (await client.callTool({ name: tool, arguments: args }, undefined, { timeout: 60_000 })) as { content?: unknown; structuredContent?: unknown; isError?: boolean };
-      const result = appToolResult(res);
-      return result ? { ok: true, result } : { ok: false, code: "too_large", message: `${tool}'s result is too large for a widget` };
-    } catch (e) {
-      this.logger.warn("mcp app call failed", { server, tool, error: (e as Error)?.name ?? "error" });
-      return { ok: false, code: "unavailable", message: `${server} did not answer` };
-    }
+    if (!this.clientByName.get(server) || this.statuses.get(server)?.ok === false) return { ok: false, code: "unavailable", message: `${server} is not connected` };
+    const res = await wrapped.call(args, ctx);
+    const text = typeof res.content === "string" ? res.content : res.content.map((b) => (b.type === "text" ? b.text : `[${b.type}]`)).join("\n");
+    const result = res.meta?.appResult ?? (res.isError ? { content: [{ type: "text", text }], isError: true } : undefined);
+    return result ? { ok: true, result, text } : { ok: false, code: "too_large", message: `${tool}'s result is too large for a widget` };
   }
 
   /** A server's UI resource, read once per connection (MCP Apps: a host MAY cache it). Null when the read failed. */
@@ -687,7 +685,9 @@ export function wrapMcpTool(
         }
         const out: ToolResult = { content: toToolResultContent(res.content), isError: Boolean(res.isError) };
         const app = ui.resourceUri && opts.readUi ? await widgetOf(server, def.name, ui.resourceUri, input, res, opts.readUi) : undefined;
-        return app ? { ...out, meta: { mcpApp: app } } : out;
+        // the result as a widget receives it, for a call made through the host (callForApp); never the model's
+        const appResult = ui.visibility.has("app") ? appToolResult(res) : undefined;
+        return app || appResult ? { ...out, meta: { ...(app ? { mcpApp: app } : {}), ...(appResult ? { appResult } : {}) } } : out;
       } catch (e) {
         // The proxy's own refusal is the whole answer: it names the code and the upstream, nothing else.
         if (e instanceof EgressRefusedError) return { content: e.message, isError: true };

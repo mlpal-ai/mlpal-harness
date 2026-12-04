@@ -27,6 +27,10 @@ export const MCP_APP_MIME_TYPE = "text/html;profile=mcp-app";
 export const HOP_UI_APPS = ["none", "author", "author_and_model"] as const;
 export type HopUiApps = (typeof HOP_UI_APPS)[number];
 
+/** A tag that would open a child browsing context (a fresh window with its own WebRTC, its own everything) inside a
+ *  sealed frame. No app may carry one: frames are refused before they run, whoever wrote them. */
+export const APP_FRAME_TAGS = /<(iframe|frame|frameset|object|embed|portal|fencedframe)[\s/>]/i;
+
 /** The two app kinds of the `app` level. */
 export const APP_KINDS = ["app", "mcp_app"] as const;
 export type AppKind = (typeof APP_KINDS)[number];

@@ -1,4 +1,4 @@
-import { APP_LIMITS, appShowSpecSchema, type AppShowSpec, utf8Bytes } from "./app.js";
+import { APP_FRAME_TAGS, APP_LIMITS, appShowSpecSchema, type AppShowSpec, utf8Bytes } from "./app.js";
 import { fail } from "./errors.js";
 import { CONTROL_ALL } from "./fields.js";
 import { inertFallbackText } from "./fallback.js";
@@ -16,6 +16,7 @@ export function checkAppShowSpec(raw: unknown, path: Path): AppShowSpec {
   const bytes = utf8Bytes(spec.html);
   if (bytes > APP_LIMITS.modelHtmlBytes) fail("SPEC_TOO_LARGE", [...path, "html"], `${bytes} bytes; an app is at most ${APP_LIMITS.modelHtmlBytes} bytes of HTML`, "write a smaller app, or show a block instead");
   if (NUL.test(spec.html)) fail("VALIDATION_FAILED", [...path, "html"], "the HTML has a NUL character");
+  if (APP_FRAME_TAGS.test(spec.html)) fail("VALIDATION_FAILED", [...path, "html"], "an app may not embed a frame, an object or an embed", "draw everything in the page itself");
   return spec;
 }
 

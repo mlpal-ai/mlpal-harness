@@ -21,8 +21,10 @@ import { APP_LIMITS, CSP_ORIGIN, type AppCsp } from "./app.js";
 export const APP_FRAME_PATH = "app-frame";
 /** The one message the loader takes from its parent. */
 export const APP_FRAME_LOAD = "mlpal-app/load";
-/** What the loader says once it listens. */
+/** What the loader says once it listens. Every message from a frame is a JSON string (the host refuses anything else,
+ *  before it is deserialised): this one too. */
 export const APP_FRAME_READY = "mlpal-app/ready";
+export const APP_FRAME_READY_MESSAGE = `{"type":"${APP_FRAME_READY}"}`;
 
 export type AppFrameKind = "model" | "widget";
 export interface AppFrameParams {
@@ -37,7 +39,7 @@ export const APP_FRAME_HTML =
   "(function(){var p=window.parent;if(p===window)return;" +
   `function on(e){if(e.source!==p||!e.data||e.data.type!==${JSON.stringify(APP_FRAME_LOAD)}||typeof e.data.html!=="string")return;` +
   'window.removeEventListener("message",on);document.open();document.write(e.data.html);document.close();}' +
-  `window.addEventListener("message",on);p.postMessage({type:${JSON.stringify(APP_FRAME_READY)}},"*");})();` +
+  `window.addEventListener("message",on);p.postMessage(${JSON.stringify(APP_FRAME_READY_MESSAGE)},"*");})();` +
   "</script></body></html>";
 
 const sources = (base: string, extra: readonly string[]) => [base, ...extra].join(" ");

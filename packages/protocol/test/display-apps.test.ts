@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   APP_FRAME_HTML,
   APP_FRAME_LOAD,
+  APP_FRAME_READY_MESSAGE,
   APP_LIMITS,
   appDisplaySchema,
   appFrameCsp,
@@ -176,6 +177,8 @@ describe("the sealed frame's CSP", () => {
     expect(APP_FRAME_HTML).toContain("e.source!==p");
     expect(APP_FRAME_HTML).toContain('window.removeEventListener("message",on)');
     expect(APP_FRAME_HTML).toContain(JSON.stringify(APP_FRAME_LOAD));
+    // its own ready is a JSON string, as every frame's message must be
+    expect(APP_FRAME_HTML).toContain(`p.postMessage(${JSON.stringify(APP_FRAME_READY_MESSAGE)},"*")`);
     expect(APP_FRAME_HTML).toContain("if(p===window)return");
   });
 });
@@ -211,5 +214,12 @@ describe("Show kind app (a model-written app)", () => {
     expect(checkShowInput(app({ spec: { html: "" } }), { apps: true }).ok).toBe(false);
     expect(checkShowInput(app({ spec: { html: "<p>a\u0000b</p>" } }), { apps: true }).ok).toBe(false);
     expect(checkShowInput(app({ spec: { html: HTML, csp: { connect: ["https://evil.example.com"] } } }), { apps: true })).toMatchObject({ ok: false, error: { code: "VALIDATION_FAILED" } });
+  });
+
+  test("an app may not embed a frame (a fresh window with its own WebRTC): refused whatever the case or the closing", () => {
+    for (const tag of ["<iframe srcdoc=x>", "<IFRAME>", "<frame/>", "<object data=x>", "<embed src=x>", "<fencedframe>", "<portal>"]) {
+      expect([tag, checkShowInput(app({ spec: { html: `<p>a</p>${tag}` } }), { apps: true })]).toMatchObject([tag, { ok: false, error: { code: "VALIDATION_FAILED", path: "spec.html" } }]);
+    }
+    expect(checkShowInput(app({ spec: { html: "<p>an iframe-like word, <iframes> are not tags</p>" } }), { apps: true }).ok).toBe(true);
   });
 });

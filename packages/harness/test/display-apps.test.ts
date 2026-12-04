@@ -135,6 +135,20 @@ describe("MCP Apps metadata from a server", () => {
     expect(declaredCsp(meta, ["https://c1.example.com"]).csp).toEqual({ connect: [], resource: ["https://c1.example.com"] });
   });
 
+  test("a widget's call goes through the wrapper a model's call does: the host's per-call _meta reaches the server", async () => {
+    const reg = new ToolRegistry();
+    const mcp = new McpManager();
+    const seen: unknown[] = [];
+    mcp.setCallMeta((ctx) => (seen.push(ctx.toolUseId), { "io.mlpal/run": ctx.sessionId }));
+    try {
+      await mcp.connectAll({ counter: { command: "node", args: [APP_SERVER] } }, reg);
+      await mcp.callForApp("counter", "get_count", {}, { cwd: process.cwd(), sessionId: "s9", toolUseId: "widget-7" });
+      expect(seen).toEqual(["widget-7"]);
+    } finally {
+      await mcp.close();
+    }
+  }, 20_000);
+
   test("a resource that is not HTML, is empty or is over 256 KiB is not shown", () => {
     expect(appResourceOf({ contents: [{ uri: "ui://a", mimeType: "text/plain", text: "x" }] })).toEqual({ ok: false, why: "not_html" });
     expect(appResourceOf({ contents: [{ uri: "ui://a", mimeType: "text/html;profile=mcp-app", text: "  " }] })).toEqual({ ok: false, why: "empty" });
@@ -168,10 +182,11 @@ describe("McpManager with an MCP Apps server", () => {
       expect(mcp.appTool("counter", "reset_counter")).toMatchObject({ read_only: false, app: true });
       expect(mcp.appTool("counter", "model_note")).toMatchObject({ app: false });
       expect(mcp.appTool("counter", "nope")).toBeUndefined();
-      expect(await mcp.callForApp("counter", "get_count", {})).toEqual({ ok: true, result: { content: [{ type: "text", text: "3" }], structuredContent: { count: 3 } } });
-      expect(await mcp.callForApp("counter", "model_note", {})).toMatchObject({ ok: false, code: "not_for_apps" });
-      expect(await mcp.callForApp("counter", "nope", {})).toMatchObject({ ok: false, code: "unknown_tool" });
-      expect(await mcp.callForApp("other", "get_count", {})).toMatchObject({ ok: false, code: "unknown_tool" });
+      const ctx = { cwd: process.cwd(), sessionId: "s1", toolUseId: "widget-1" };
+      expect(await mcp.callForApp("counter", "get_count", {}, ctx)).toEqual({ ok: true, result: { content: [{ type: "text", text: "3" }], structuredContent: { count: 3 } }, text: "3" });
+      expect(await mcp.callForApp("counter", "model_note", {}, ctx)).toMatchObject({ ok: false, code: "not_for_apps" });
+      expect(await mcp.callForApp("counter", "nope", {}, ctx)).toMatchObject({ ok: false, code: "unknown_tool" });
+      expect(await mcp.callForApp("other", "get_count", {}, ctx)).toMatchObject({ ok: false, code: "unknown_tool" });
     } finally {
       await mcp.close();
     }
