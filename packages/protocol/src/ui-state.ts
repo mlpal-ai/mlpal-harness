@@ -114,8 +114,9 @@ export interface HomeOverlay {
 
 // ── The session's layer: the canvas ──────────────────────────────────────────────────────────────────────────────
 
-/** Which revision of which block a canvas slot shows after Undo. `while_latest`: the slot's newest revision when the
- *  person undid; a newer one (a later answer changed the block again) ends the pin. */
+/** Which revision of which block a canvas slot shows after Undo. A slot is the place a block holds on the canvas, keyed
+ *  by its first block's id; it keeps every revision of that block and of a block that `replaces` it. `while_latest`:
+ *  how many revisions the slot held when the person undid; a newer one (a later answer changed it again) ends the pin. */
 const pinSchema = z.object({ block_id: z.string().regex(BLOCK_ID), revision: z.number().int().positive(), while_latest: z.number().int().positive() }).strict();
 export type CanvasPin = z.infer<typeof pinSchema>;
 
@@ -130,9 +131,9 @@ const sessionCanvasSchema = z
     origin: z.literal("home").optional(),
     /** The canvas was kept as a board: it opens canvas first. */
     board: z.object({ title: plainText(UI_STATE_LIMITS.boardTitleChars), kept_at: isoTime }).strict().optional(),
-    /** By slot (the newest block id of a slot): what Undo put back. */
+    /** By slot (its first block's id): what Undo put back. */
     pins: z.record(z.string().regex(BLOCK_ID), pinSchema).optional(),
-    /** By slot: the newest revision the person has seen; a newer one is marked as changed or added. */
+    /** By slot: how many of its revisions the person has seen; a newer one is marked as changed, a new slot as added. */
     seen: z.record(z.string().regex(BLOCK_ID), z.number().int().nonnegative()).optional(),
     /** Slots the person took off the canvas. */
     hidden: z.array(z.string().regex(BLOCK_ID)).max(UI_STATE_LIMITS.canvasEntries).optional(),
