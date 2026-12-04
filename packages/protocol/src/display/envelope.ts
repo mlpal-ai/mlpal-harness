@@ -5,6 +5,7 @@ import type { GraphSpec, HypothesesSpec, LogSpec, MatrixSpec, SankeySpec, Scenar
 import type { WhatifSpec } from "./whatif.js";
 import { plainText as plain } from "./fields.js";
 import { BLOCK_ID, DISPLAY_CATALOG, DISPLAY_LIMITS, type DisplayKind } from "./catalog.js";
+import { replacesSchema } from "./replace.js";
 
 /**
  * 0.26.8 display protocol (DISPLAY-PROTOCOL-v0 §2): what an agent deliberately shows, as a render-only field on the
@@ -112,6 +113,8 @@ const common = {
   /** The data is simulated (a markets HOP's invented prices): the host draws the block in a frame that says so, and
    *  the fallback says so too (the engine adds the word when the model's text lacks it). */
   simulated: z.literal(true).optional(),
+  /** W3-C (replace.ts): the earlier block this one takes the place of, as the engine checked it. */
+  replaces: replacesSchema.optional(),
 };
 
 /** The fallback alone. `repairing`: the block failed validation and the model has one repair; `fallback_only`: the

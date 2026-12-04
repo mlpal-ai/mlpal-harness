@@ -1,4 +1,5 @@
 import type { BlockDisplay, TextDisplay } from "./display/envelope.js";
+import type { HomePersonalise } from "./ui-state.js";
 
 /**
  * The HOP-shaped home (WAVE-3-HOP-SHAPED-HOME §2–3, DISPLAY-PROTOCOL-v0 §11), first version: a HOP's author declares
@@ -49,6 +50,8 @@ export interface HopUiView {
   home?: { headline?: string; blocks: Array<{ id: string; title: string; script: string; refresh: string; kind?: HomeBlockKind }> };
   /** Absent when hop.yaml does not set it. */
   detail?: HopUiDetail;
+  /** W3-C (ui-state.ts): what a person may change on the home; absent when hop.yaml does not set it. */
+  personalise?: HomePersonalise;
 }
 
 /**
@@ -109,4 +112,7 @@ export interface HomeView {
   headline?: string;
   blocks: HomeBlock[];
   scripts?: HomeScripts;
+  /** W3-C (ui-state.ts): what a person may change on this home, when hop.yaml sets `ui.personalise`; absent: anything
+   *  (PERSONALISE_DEFAULT). */
+  personalise?: HomePersonalise;
 }

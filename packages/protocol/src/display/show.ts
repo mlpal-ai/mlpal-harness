@@ -10,6 +10,7 @@ import { placementSchema, noteInputSchema, type NoteInput, type Placement } from
 import { asDisplayError, attempt, collectFaults, fail, report, type DisplayError } from "./errors.js";
 import { checkFallbackText, completeFallback, fallbackInputSchema, parseFallbackShape } from "./fallback.js";
 import { plainText } from "./fields.js";
+import { replacesInputSchema } from "./replace.js";
 
 /**
  * 0.26.8 display protocol: the input of the engine's `Show` tool (DISPLAY-PROTOCOL-v0 §3.2) and its check. The model
@@ -45,6 +46,7 @@ export const showInputSchema = z
     placement: placementSchema.optional().describe("where: the thread (default) or the canvas beside it"),
     notes: z.array(noteInputSchema).max(DISPLAY_LIMITS.notes).optional().describe("sources, assumptions and caveats, shown under the block"),
     simulated: z.literal(true).optional().describe("true when the data is simulated or invented (simulated prices, a test run): the block is framed as simulated"),
+    replaces: replacesInputSchema.optional(),
   })
   .strict();
 
@@ -62,6 +64,8 @@ export interface ValidShow {
   placement?: Placement;
   notes?: NoteInput[];
   simulated?: true;
+  /** W3-C (replace.ts): the earlier block this one takes the place of; the engine checks it against the session. */
+  replaces?: string;
   /** What the check normalised instead of refusing (a table column left out, a row_key taken from row_id): one line
    *  each, for the model. */
   notices?: string[];
@@ -141,8 +145,8 @@ export function checkShowInput(raw: unknown, opts: ShowCheckOptions = {}): ShowC
 
 /** The optional fields the input carried, beside the required ones. */
 function withOptional(input: z.infer<typeof otherFieldsSchema>, required: Pick<ValidShow, "block_id" | "kind" | "spec" | "fallback">): ValidShow {
-  const { title, caption, sources, as_of, placement, notes, simulated } = input;
-  const optional = { title, caption, sources, as_of, placement, notes, simulated };
+  const { title, caption, sources, as_of, placement, notes, simulated, replaces } = input;
+  const optional = { title, caption, sources, as_of, placement, notes, simulated, replaces };
   for (const k of Object.keys(optional) as Array<keyof typeof optional>) if (optional[k] === undefined) delete optional[k];
   return { ...required, ...optional };
 }

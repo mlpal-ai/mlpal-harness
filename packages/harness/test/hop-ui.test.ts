@@ -247,3 +247,36 @@ describe("hop.yaml ui: refused with a load error naming the field", () => {
     expect(() => loadProfile(hop, { cwd: root, home: join(root, "home"), confineTo: hop })).toThrow(HopPathError);
   });
 });
+
+describe("hop.yaml ui.personalise (W3-C): what a person may change on the home", () => {
+  test("absent: nothing in the profile, so a client allows every change", () => {
+    writeHop(FOUR);
+    expect(load().ui?.personalise).toBeUndefined();
+    expect(describeProfile(load()).ui?.personalise).toBeUndefined();
+  });
+
+  test("a lock and an allow list are kept; a missing allow means every change", () => {
+    writeHop(`${FOUR}  personalise: { lock: [spend] }\n`);
+    expect(load().ui?.personalise).toEqual({ allow: ["keep", "hide", "order"], lock: ["spend"] });
+    writeHop(`${FOUR}  personalise: { allow: [keep], lock: [agents, sites] }\n`);
+    expect(describeProfile(load()).ui?.personalise).toEqual({ allow: ["keep"], lock: ["agents", "sites"] });
+  });
+
+  test("false keeps the home the author's alone", () => {
+    writeHop(`${FOUR}  personalise: false\n`);
+    expect(load().ui?.personalise).toBe(false);
+  });
+
+  test("refused: a lock naming no home block, an unknown change, a change listed twice, an unknown key", () => {
+    writeHop(`${FOUR}  personalise: { lock: [queue] }\n`);
+    expect(refusal()).toContain("personalise.lock names queue, which is not a home block");
+    writeHop(`${FOUR}  personalise: { allow: [rename] }\n`);
+    expect(refusal()).toContain("personalise.allow lists keep, hide, order");
+    writeHop(`${FOUR}  personalise: { allow: [keep, keep] }\n`);
+    expect(refusal()).toContain("lists a change twice");
+    writeHop(`${FOUR}  personalise: { lock: [spend], share: true }\n`);
+    expect(refusal()).toContain("ui.personalise");
+    writeHop(`ui:\n  starters: [Hi]\n  personalise: { lock: [spend] }\n`);
+    expect(refusal()).toContain("not a home block");
+  });
+});
