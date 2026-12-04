@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### voice input (W3-V, additive, unreleased: the version is set at integration)
+
+- `ServerCapability` gains `voice_input` (`voice-input.ts`): `POST voice-input` beside the page, behind the same cookie
+  as `attachments/`, takes one short recording (`VOICE_INPUT_TYPES`, at most `VOICE_INPUT_MAX_BYTES`; a client records
+  at most `VOICE_INPUT_MAX_SECONDS`, and may say how long it is in `VOICE_INPUT_DURATION_HEADER`) and answers `VoiceInputText`, or a `VoiceInputFailure` whose `code` says why. The
+  serve transcribes with its own gateway credential; the page never holds one. Offered only while the serve can
+  transcribe, on the person's own workspace.
+
 ### Protocol 0.33.0: an edited image names its parent, the sessions' words (additive, 2026-12-04)
 
 One version for two additive changes merged together (next/harness-2026-12-04):
