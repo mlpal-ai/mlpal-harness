@@ -9,6 +9,11 @@ import {
   DISPLAY_CATALOG,
   HARNESS_PROTOCOL_VERSION,
   MEDIA_KINDS,
+  SESSION_SEARCH_PATH,
+  SESSION_SEARCH_QUERY_CHARS,
+  SESSION_SEARCH_SESSIONS,
+  type SessionSearchHit,
+  type SessionSearchPage,
   type ClientMessage,
   type DelegatedCredential,
   type DisplayCaps,
@@ -287,12 +292,30 @@ describe("0.22.4 (SandboxRefusal: the remote sandbox at capacity)", () => {
   });
 });
 
-describe("0.32.0 (the viewer on ready, the what-if kind, memory you can see and correct; additive)", () => {
+describe("0.33.0 (made_by.from, an edited image's parent; session_search, the sessions' words; additive)", () => {
   test("version", () => {
-    expect(HARNESS_PROTOCOL_VERSION).toBe("0.32.0");
-    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.32.0");
+    expect(HARNESS_PROTOCOL_VERSION).toBe("0.33.0");
+    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.33.0");
   });
 
+  test("a serve with capability session_search answers a page of sessions, each hit naming its turn", () => {
+    const cap: ServerCapability = "session_search";
+    const page: SessionSearchPage = {
+      results: [{ sessionId: "s", title: "Lighthouse", updatedAt: "2026-12-04T10:00:00.000Z", hits: [{ uuid: "a1", turn: "p1", role: "answer", snippet: "the lighthouse at dusk", ts: "2026-12-04T10:00:00.000Z" }] }],
+      scanned: 25,
+      skipped: 0,
+      next: "2026-12-03T09:00:00.000Z|s0",
+    };
+    const last: SessionSearchPage = { results: [], scanned: 3, skipped: 1 };
+    // @ts-expect-error a hit is a prompt or an answer, never tool output
+    const tool: SessionSearchHit = { uuid: "t", role: "tool", snippet: "x", ts: "t" };
+    expect([cap, SESSION_SEARCH_PATH, (JSON.parse(JSON.stringify(page)) as SessionSearchPage).results[0]?.hits[0]?.turn, last.next, tool.uuid]).toEqual(["session_search", "session-search", "p1", undefined, "t"]);
+    expect(SESSION_SEARCH_QUERY_CHARS.min).toBeLessThan(SESSION_SEARCH_QUERY_CHARS.max);
+    expect(SESSION_SEARCH_SESSIONS.default).toBeLessThanOrEqual(SESSION_SEARCH_SESSIONS.max);
+  });
+});
+
+describe("0.32.0 (the viewer on ready, the what-if kind, memory you can see and correct; additive)", () => {
   test("a serve with capability viewer names the publication's author on ready; anyone else gets no viewer", () => {
     const capabilities: ServerCapability[] = ["principal", "viewer"];
     const author = { type: "ready", protocol: "yodex/2", capabilities, viewer: "author" } satisfies ServerMessage;

@@ -41,7 +41,7 @@ const generatedBy = z
   .strict();
 const uploadedBy = z.object({ kind: z.literal("uploaded"), by: z.literal("person") }).strict();
 
-// ─── lineage (0.30.x, additive) ───
+// ─── lineage (0.33.0, additive) ───
 
 /** At most this many images one was made from: GenerateImage's reference limit. */
 export const MADE_FROM_MAX = 4;

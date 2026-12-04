@@ -2,12 +2,25 @@
 
 ## Unreleased
 
+### Protocol 0.33.0: an edited image names its parent, the sessions' words (additive, 2026-12-04)
+
+One version for two additive changes merged together (next/harness-2026-12-04):
+
+- `made_by.from` (W2-L, below): a generated image's `made_by` names the one to four workspace images it was made from,
+  as the engine read them; a model's `Show` cannot claim it.
+- `ServerCapability` gains `session_search` (W2-M, `session-search.ts`): `GET session-search?q=&after=&limit=` beside
+  the page, behind the same cookie as `attachments/`, answers a `SessionSearchPage` of the sessions' words (the
+  person's prompts and the agent's answers, never tool output), newest session first, each hit naming the person's
+  message it belongs to. `SESSION_SEARCH_QUERY_CHARS` (2 to 200) and `SESSION_SEARCH_SESSIONS` (25, at most 50) are
+  the serve's bounds. Offered on the person's own workspace only.
+- Consumers (yodex serve, the web UI) pin 0.33.0; an older client ignores both.
+
 ### media lineage: an edited image names the image it was made from (W2-L, 2026-12-02)
 
 - Protocol, additive (`display/media-schemas.ts`): `made_by` of kind `generated` gains `from`, one to four
   `MadeFrom {media, width?, height?}`: the workspace images it was made from, as the engine read them. Only the engine
   writes it; a model's `Show` input takes `madeByInputSchema`, which has no `from` (`VALIDATION_FAILED
-  spec.made_by.from`). No version bump here: the integration bumps once.
+  spec.made_by.from`). Released in 0.33.0.
 - `GenerateImage` sets it from its `references` on every path that saves (a call, a resubmit, a recovery, a save by
   job); a resumed call names only the references whose hash its journal recorded, unchanged since.
 - A client shows an image made from exactly one other as that image's next version; one made from two or more is a
