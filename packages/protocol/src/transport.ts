@@ -10,6 +10,7 @@ import type { EngineEvent, ModelRefusal, PolicyNoVerdict, SDKMessage } from "./s
 import type { ToolsAdminClientMessage, ToolsAdminErrorCode, ToolsAdminServerMessage } from "./tools-admin.js";
 import type { MemoryClientMessage, MemoryErrorCode, MemoryServerMessage } from "./memory.js";
 import type { Usage } from "./usage.js";
+import type { AppCallMessage, AppCallResultMessage } from "./apps.js";
 
 /**
  * The wire protocol between a yodex frontend (web, VS Code, the workspace UI, a remote CLI) and
@@ -116,6 +117,7 @@ export type ServerCapability =
   | "memory_trace" // W2-K (memory.ts): a memory tool's tool_result carries `memory`, what the call read, kept or forgot
   | "memory_correct" // W2-K (memory.ts): memory_correct / memory_corrections; the serve corrects with its own memory credential
   | "viewer" // 0.32.0: under "principal", the front's signed X-Harness-Viewer claim is verified and `ready.viewer` names the publication's author
+  | "apps" // (W3-A) the sealed app frame is served at `app-frame` beside the page, and app_call runs an author widget's own server tools (apps.ts)
   | "session_search" // 0.33.0: GET session-search beside the page, behind the same cookie: the sessions' words, a bounded page at a time (session-search.ts)
   | "attachment_files"; // 0.29.0: run.blocks' inline images and PDFs are kept in the workspace's uploads/ and the history carries an upload reference (content.ts uploadSourceSchema); the bytes are at attachments/<sha256> beside the page, behind the same cookie
 
@@ -655,7 +657,9 @@ export type ClientMessage =
   | { type: "deliver_mail"; sessionId: string; message: PeerMessage }
   /** tools-admin (capability "tools_admin"): tools-admin.ts. */
   | ToolsAdminClientMessage
-  | MemoryClientMessage;
+  | MemoryClientMessage
+  /** (capability "apps") apps.ts. */
+  | AppCallMessage;
 
 export type ServerMessage =
   | {
@@ -804,6 +808,8 @@ export type ServerMessage =
   /** tools-admin (capability "tools_admin"): tools-admin.ts. */
   | ToolsAdminServerMessage
   | MemoryServerMessage
+  /** (capability "apps") apps.ts. */
+  | AppCallResultMessage
   | {
       type: "error";
       message: string;

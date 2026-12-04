@@ -16,7 +16,9 @@ export type AskCause =
   /** The HOP's safety envelope holds the call at its approval edge. */
   | "safety"
   /** A policy check (a prompt hook) reached no verdict on the call, so its rule was never checked. */
-  | "no_verdict";
+  | "no_verdict"
+  /** (W3-A) An author widget asked to run one of its server's tools that is not read-only: the host's own card. */
+  | "app";
 
 /** Why a person is asked: engine-made, never from the model. `text` is one plain sentence a client may show as is. */
 export interface AskWhy {

@@ -3,6 +3,7 @@ import { chartSpecSchema, gridSpecSchema, kpisSpecSchema } from "./block-schemas
 import { audioSpecSchema, fileSpecSchema, imageSetSpecSchema, imageSpecSchema, videoSpecSchema } from "./media-schemas.js";
 import type { GraphSpec, HypothesesSpec, LogSpec, MatrixSpec, SankeySpec, ScenariosSpec, TreeSpec, WafermapSpec } from "./more-blocks.js";
 import type { WhatifSpec } from "./whatif.js";
+import type { AppDisplay } from "./app.js";
 import { plainText as plain } from "./fields.js";
 import { BLOCK_ID, DISPLAY_CATALOG, DISPLAY_LIMITS, type DisplayKind } from "./catalog.js";
 
@@ -190,4 +191,5 @@ export type AudioDisplay = z.infer<typeof audioDisplaySchema>;
 export type VideoDisplay = z.infer<typeof videoDisplaySchema>;
 export type FileDisplay = z.infer<typeof fileDisplaySchema>;
 export type MediaDisplay = ImageDisplay | ImageSetDisplay | AudioDisplay | VideoDisplay | FileDisplay;
-export type DisplayEnvelope = TextDisplay | BlockDisplay | MediaDisplay;
+/** An app (app.ts) travels beside these, parsed by its own schema: `displayEnvelopeSchema` sets it aside. */
+export type DisplayEnvelope = TextDisplay | BlockDisplay | MediaDisplay | AppDisplay;

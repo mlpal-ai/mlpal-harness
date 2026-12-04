@@ -10,6 +10,8 @@ import { placementSchema, noteInputSchema, type NoteInput, type Placement } from
 import { asDisplayError, attempt, collectFaults, fail, report, type DisplayError } from "./errors.js";
 import { checkFallbackText, completeFallback, fallbackInputSchema, parseFallbackShape } from "./fallback.js";
 import { plainText } from "./fields.js";
+import type { AppShowSpec } from "./app.js";
+import { checkAppShowSpec } from "./app-check.js";
 
 /**
  * 0.26.8 display protocol: the input of the engine's `Show` tool (DISPLAY-PROTOCOL-v0 §3.2) and its check. The model
@@ -51,8 +53,9 @@ export const showInputSchema = z
 /** A Show input that passed every check: its spec as drawn, its fallback complete. */
 export interface ValidShow {
   block_id: string;
-  kind: DisplayKind;
-  spec: BlockSpec | MediaSpec;
+  /** `app`: a model-written app (app.ts), shown only where the run's policy allows one. */
+  kind: DisplayKind | "app";
+  spec: BlockSpec | MediaSpec | AppShowSpec;
   /** The model's text with the requested table appended. */
   fallback: string;
   title?: string;
@@ -86,6 +89,10 @@ export interface ShowCheckOptions {
   /** The optional chart marks this client draws (`run.display.marks`: arc); one outside them is KIND_NOT_ALLOWED. Default:
    *  every mark. */
   marks?: ReadonlySet<string>;
+  /** W3-A: a model-written app (`kind: "app"`) may be shown: the client draws apps and the policy allows them here.
+   *  Absent or false: KIND_NOT_ALLOWED, with `appsWhy` as the reason the model reads. */
+  apps?: boolean;
+  appsWhy?: string;
 }
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
@@ -107,9 +114,11 @@ export function checkShowInput(raw: unknown, opts: ShowCheckOptions = {}): ShowC
     // A media block's fallback is the engine's (its lines name each file), so the model's text is optional and short
     // text is fine; a table is for rows, which media have none of.
     const media = typeof raw.kind === "string" && isMediaKind(raw.kind);
+    const app = raw.kind === "app";
     const given = !media || (raw.fallback !== undefined && raw.fallback !== null);
     const shape = given ? attempt(() => parseFallbackShape(raw.fallback, ["fallback"])) : undefined;
     if (media && shape?.table) report("VALIDATION_FAILED", ["fallback", "table"], "a media block has no rows to tabulate", "describe what it shows in the text");
+    if (app && shape?.table) report("VALIDATION_FAILED", ["fallback", "table"], "an app has no rows to tabulate", "say what the app shows and its key numbers in the text");
     const fb = shape ? attempt(() => checkFallbackText(shape, raw.kind, ["fallback"], { minChars: !media })) : undefined;
     // a simulated block's text says so even while the model repairs the rest
     fallback = fb && raw.simulated === true ? saysSimulated(fb.text) : fb?.text;
@@ -121,6 +130,11 @@ export function checkShowInput(raw: unknown, opts: ShowCheckOptions = {}): ShowC
     if (kind && !Object.hasOwn(raw, "spec")) report("VALIDATION_FAILED", ["spec"], `a ${kind} block needs its spec`);
     const { kind: _k, spec: _s, fallback: _f, ...others } = raw;
     const input = attempt(() => parseShape(otherFieldsSchema, others, []));
+    if (kind === "app") {
+      const spec = Object.hasOwn(raw, "spec") ? attempt(() => checkAppShowSpec(raw.spec, ["spec"])) : undefined;
+      if (!fb || !input || !spec) return undefined;
+      return withOptional(input, { block_id: input.block_id, kind, spec, fallback: input.simulated ? saysSimulated(fb.text) : fb.text });
+    }
     if (kind && isMediaKind(kind)) {
       const spec = Object.hasOwn(raw, "spec") ? attempt(() => checkMediaSpec(kind, raw.spec, ["spec"], { facts: opts.media ?? new Map(), ...(opts.formats ? { formats: opts.formats } : {}) })) : undefined;
       if ((given && !fb) || !input || !spec) return undefined;
@@ -154,9 +168,13 @@ function saysSimulated(fallback: string): string {
   return /\bsimulat/i.test(fallback) ? fallback : `${SIMULATED_LINE}\n\n${fallback}`;
 }
 
-function checkKind(kind: unknown, opts: ShowCheckOptions): DisplayKind {
+function checkKind(kind: unknown, opts: ShowCheckOptions): DisplayKind | "app" {
   const known = [...BLOCK_KINDS, ...MEDIA_KINDS].join(", ");
   if (typeof kind !== "string") fail("VALIDATION_FAILED", ["kind"], "kind names the block kind", `kinds: ${known}`);
+  if (kind === "app") {
+    if (!opts.apps) fail("KIND_NOT_ALLOWED", ["kind"], opts.appsWhy ?? "apps are not shown here", "show the nearest block kind instead, with the same fallback");
+    return kind;
+  }
   if (HOST_OWNED_KINDS.has(kind)) fail("HOST_OWNED_KIND", ["kind"], `${kind} blocks are drawn by the host, never by Show`, kind === "approval" ? "call the tool that needs approval; the host asks the person" : undefined);
   if (!isBlockKind(kind) && !isMediaKind(kind)) fail("KIND_UNKNOWN", ["kind"], `"${kind}" is not a kind of this catalog`, `kinds: ${known}`);
   // a media or later block kind is drawn only by a client that names it (absent `kinds` means the wave-1 kinds)

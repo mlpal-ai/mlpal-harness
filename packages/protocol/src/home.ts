@@ -1,4 +1,5 @@
 import type { BlockDisplay, TextDisplay } from "./display/envelope.js";
+import type { HopUiApps } from "./display/app.js";
 
 /**
  * The HOP-shaped home (WAVE-3-HOP-SHAPED-HOME §2–3, DISPLAY-PROTOCOL-v0 §11), first version: a HOP's author declares
@@ -49,6 +50,10 @@ export interface HopUiView {
   home?: { headline?: string; blocks: Array<{ id: string; title: string; script: string; refresh: string; kind?: HomeBlockKind }> };
   /** Absent when hop.yaml does not set it. */
   detail?: HopUiDetail;
+  /** (W3-A) Which apps the HOP's sessions may run (display/app.ts HOP_UI_APPS); absent when hop.yaml does not set it. */
+  apps?: HopUiApps;
+  /** (W3-A) Per MCP server, the only origins its widgets may reach; absent when hop.yaml does not set it. */
+  widget_domains?: Record<string, string[]>;
 }
 
 /**
