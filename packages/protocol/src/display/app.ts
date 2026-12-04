@@ -28,8 +28,9 @@ export const HOP_UI_APPS = ["none", "author", "author_and_model"] as const;
 export type HopUiApps = (typeof HOP_UI_APPS)[number];
 
 /** A tag that would open a child browsing context (a fresh window with its own WebRTC, its own everything) inside a
- *  sealed frame. No app may carry one: frames are refused before they run, whoever wrote them. */
-export const APP_FRAME_TAGS = /<(iframe|frame|frameset|object|embed|portal|fencedframe)[\s/>]/i;
+ *  sealed frame, or a declarative shadow root (a closed one would hide such a tag from the frame's own watch). No app
+ *  may carry one: they are refused before the app runs, whoever wrote it. */
+export const APP_FRAME_TAGS = /<(iframe|frame|frameset|object|embed|portal|fencedframe)[\s/>]|shadowrootmode/i;
 
 /** The two app kinds of the `app` level. */
 export const APP_KINDS = ["app", "mcp_app"] as const;

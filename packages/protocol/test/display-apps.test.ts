@@ -217,7 +217,7 @@ describe("Show kind app (a model-written app)", () => {
   });
 
   test("an app may not embed a frame (a fresh window with its own WebRTC): refused whatever the case or the closing", () => {
-    for (const tag of ["<iframe srcdoc=x>", "<IFRAME>", "<frame/>", "<object data=x>", "<embed src=x>", "<fencedframe>", "<portal>"]) {
+    for (const tag of ["<iframe srcdoc=x>", "<IFRAME>", "<frame/>", "<object data=x>", "<embed src=x>", "<fencedframe>", "<portal>", '<template shadowrootmode="closed">']) {
       expect([tag, checkShowInput(app({ spec: { html: `<p>a</p>${tag}` } }), { apps: true })]).toMatchObject([tag, { ok: false, error: { code: "VALIDATION_FAILED", path: "spec.html" } }]);
     }
     expect(checkShowInput(app({ spec: { html: "<p>an iframe-like word, <iframes> are not tags</p>" } }), { apps: true }).ok).toBe(true);
