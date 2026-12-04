@@ -2,7 +2,28 @@
 
 ## Unreleased
 
-### voice input (W3-V, additive, unreleased: the version is set at integration)
+### Protocol 0.34.0: voice input, the session's canvas and the person's home, Show `replaces` (additive, 2026-12-05)
+
+One version for two additive changes merged together (next/harness-2026-12-05):
+
+- `ServerCapability` gains `voice_input` (W3-V, `voice-input.ts`), below.
+- W3-C, home to session (`ui-state.ts`): three layers kept apart. The author's: `ui.personalise` in hop.yaml
+  (`false`, or `{allow?: ("keep" | "hide" | "order")[], lock?: <home block ids>}`; absent allows everything,
+  `PERSONALISE_DEFAULT`), carried on `HopUiView.personalise` and `HomeView.personalise`; the engine normalises it and
+  refuses a `lock` naming no home block. The person's: a `HomeOverlay` per person per HOP (order, hidden, kept blocks
+  as `KeptBlock`). The session's: a `SessionCanvas` beside each session (which side is wide, the thread shown or
+  hidden, Undo's pins as `CanvasPin`, seen marks, hidden slots, kept as a board). `UI_STATE_LIMITS` bounds both; `checkSessionCanvas` and `checkHomeOverlay` are the checks.
+- Messages: capability `session_canvas` adds `get_canvas` / `set_canvas` answered `canvas`; capability `home_overlay`
+  adds `get_home_overlay` / `set_home_overlay` answered `home_overlay` (`overlay: null` resets the person's layer).
+  Writes carry `base_version`. New error codes: `ui_state_stale`, `ui_state_invalid`, `ui_state_too_large`,
+  `ui_state_full`, `personalisation_off`, `locked_by_author`, `ui_state_unavailable`.
+- `Show` gains `replaces` (`display/replace.ts`): the id of an earlier block of this session that this one takes the
+  place of. The engine checks the session showed it (and that it is not the block itself; else `VALIDATION_FAILED` at
+  `replaces`) and writes the envelope's `replaces: {block_id, revision}`. Reusing a block's own `block_id` is still a
+  new revision. A client that draws no canvas shows the replacing block where it was shown.
+- Consumers (yodex serve, the web UI) pin 0.34.0; an older client ignores each one.
+
+### voice input (W3-V, 2026-12-04; released in 0.34.0)
 
 - `ServerCapability` gains `voice_input` (`voice-input.ts`): `POST voice-input` beside the page, behind the same cookie
   as `attachments/`, takes one short recording (`VOICE_INPUT_TYPES`, at most `VOICE_INPUT_MAX_BYTES`; a client records

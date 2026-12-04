@@ -1,5 +1,5 @@
 /**
- * Capability "voice_input" (unreleased, additive): `POST voice-input` beside the page, behind the same cookie as
+ * Capability "voice_input" (0.34.0, additive): `POST voice-input` beside the page, behind the same cookie as
  * `attachments/`. The body is one short recording, its `Content-Type` one of VOICE_INPUT_TYPES (codec parameters
  * allowed); the serve transcribes it with its own gateway credential and answers `VoiceInputText`, or a
  * `VoiceInputFailure` with an HTTP status that matches its code. The page never holds a credential and never sends

@@ -10,6 +10,11 @@ import {
   HARNESS_PROTOCOL_VERSION,
   MEDIA_KINDS,
   SESSION_SEARCH_PATH,
+  VOICE_INPUT_PATH,
+  showInputSchema,
+  type HomeView,
+  type HopUiView,
+  type UiStateErrorCode,
   SESSION_SEARCH_QUERY_CHARS,
   SESSION_SEARCH_SESSIONS,
   type SessionSearchHit,
@@ -292,12 +297,37 @@ describe("0.22.4 (SandboxRefusal: the remote sandbox at capacity)", () => {
   });
 });
 
-describe("0.33.0 (made_by.from, an edited image's parent; session_search, the sessions' words; additive)", () => {
+describe("0.34.0 (voice_input; session canvas and home overlay; Show replaces; ui.personalise; additive)", () => {
   test("version", () => {
-    expect(HARNESS_PROTOCOL_VERSION).toBe("0.33.0");
-    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.33.0");
+    expect(HARNESS_PROTOCOL_VERSION).toBe("0.34.0");
+    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.34.0");
   });
 
+  test("a serve may offer voice_input, session_canvas and home_overlay; a client asks for a canvas and a home overlay", () => {
+    const capabilities: ServerCapability[] = ["voice_input", "session_canvas", "home_overlay"];
+    const asks: ClientMessage[] = [
+      { type: "get_canvas", requestId: "r1", sessionId: "s1" },
+      { type: "set_canvas", requestId: "r2", sessionId: "s1", base_version: 0, canvas: { v: 1, focus: "canvas", thread: "shown" } },
+      { type: "get_home_overlay", requestId: "r3", hop: "supply-planner" },
+      { type: "set_home_overlay", requestId: "r4", hop: "supply-planner", base_version: 3, overlay: null },
+    ];
+    const answer: ServerMessage = { type: "home_overlay", requestId: "r4", hop: "supply-planner", version: 4, overlay: null };
+    const stale: ErrorCode = "ui_state_stale" satisfies UiStateErrorCode;
+    // @ts-expect-error a canvas is wide on the conversation or the canvas, nothing else
+    const wide: ClientMessage = { type: "set_canvas", requestId: "r", sessionId: "s", base_version: 0, canvas: { v: 1, focus: "split", thread: "shown" } };
+    expect([capabilities.length, asks.map((a) => a.type), answer.type, stale, VOICE_INPUT_PATH, wide.type]).toEqual([3, ["get_canvas", "set_canvas", "get_home_overlay", "set_home_overlay"], "home_overlay", "ui_state_stale", "voice-input", "set_canvas"]);
+  });
+
+  test("a home and its HOP's ui may say what a person may change; Show takes replaces", () => {
+    const home: Pick<HomeView, "personalise"> = { personalise: { allow: ["keep", "order"], lock: ["kpis"] } };
+    const closed: Pick<HopUiView, "personalise"> = { personalise: false };
+    expect([home.personalise, closed.personalise]).toEqual([{ allow: ["keep", "order"], lock: ["kpis"] }, false]);
+    expect(showInputSchema.shape.replaces.safeParse("fig-1").success).toBe(true);
+    expect(showInputSchema.shape.replaces.safeParse("Not An Id!").success).toBe(false);
+  });
+});
+
+describe("0.33.0 (made_by.from, an edited image's parent; session_search, the sessions' words; additive)", () => {
   test("a serve with capability session_search answers a page of sessions, each hit naming its turn", () => {
     const cap: ServerCapability = "session_search";
     const page: SessionSearchPage = {
