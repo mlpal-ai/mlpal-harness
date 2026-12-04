@@ -117,6 +117,7 @@ export type ServerCapability =
   | "memory_correct" // W2-K (memory.ts): memory_correct / memory_corrections; the serve corrects with its own memory credential
   | "viewer" // 0.32.0: under "principal", the front's signed X-Harness-Viewer claim is verified and `ready.viewer` names the publication's author
   | "session_search" // 0.33.0: GET session-search beside the page, behind the same cookie: the sessions' words, a bounded page at a time (session-search.ts)
+  | "voice_input" // unreleased: POST voice-input beside the page, behind the same cookie: one short recording in, its words out, with the serve's own credential (voice-input.ts)
   | "attachment_files"; // 0.29.0: run.blocks' inline images and PDFs are kept in the workspace's uploads/ and the history carries an upload reference (content.ts uploadSourceSchema); the bytes are at attachments/<sha256> beside the page, behind the same cookie
 
 /** 0.22.0: a schedule as a client writes it (SCHEDULES-WIRE.md §1). `cadence`: `every <dur>` | `daily@HH:MM` | a
