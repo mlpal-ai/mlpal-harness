@@ -15,6 +15,9 @@ export { EXPR_FUNCTIONS, EXPR_LIMITS, evalExpr, parseExpr, type Expr, type ExprF
 export * from "./media-schemas.js";
 export * from "./caps.js";
 export { settleDisplays } from "./settle.js";
+/** Apps (level `app`): the envelope, the policy matrix and the sealed frame's document and CSP (app.ts, app-frame.ts). */
+export * from "./app.js";
+export * from "./app-frame.js";
 /** The character rule of every plain-text field a person reads (display titles, a HOP's home text): no C0/C1 control
  *  but tab and newline, no bidi mark, embedding, override or isolate, no zero-width space, no BOM. */
 export { CONTROL } from "./fields.js";

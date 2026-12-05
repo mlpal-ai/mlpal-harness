@@ -1,6 +1,8 @@
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import type { McpAppResult } from "../display/apps";
+import type { AppToolResult } from "@mlpal/harness-protocol";
 import type { DisplayEnvelope, ModelRefusal, SandboxRefusal, SubagentEvent, SubagentStreamEvent, ToolAskDetail, ToolResultBlocks, Usage } from "@mlpal/harness-protocol";
 import type { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
@@ -129,6 +131,11 @@ export interface ToolResult {
     /** The step's display string when it is not what the model reads: Show's model reads a short line, while a client
      *  that draws no display shows the line and the fallback. Absent = the display string is derived from `content`. */
     displayText?: string;
+    /** W3-A: an MCP tool that declares a `ui://` resource: the widget, its input and result (mcp/apps.ts). The agent
+     *  makes it an `app` envelope under the run's policy (display/apps.ts); never sent to the model. */
+    mcpApp?: McpAppResult;
+    /** W3-A: an MCP tool's result as a widget receives it (structuredContent kept), for a call through the host. */
+    appResult?: AppToolResult;
   };
 }
 

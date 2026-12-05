@@ -32,7 +32,8 @@ export interface AgentEvent {
   id: string;
   /** Producer id the model can act on: "bg1", "task2", "mon1". */
   source: string;
-  sourceType: "shell" | "agent" | "monitor" | "peer";
+  /** `widget` (W3-A): an author widget's tool call through the host, so the model sees the state it changed. */
+  sourceType: "shell" | "agent" | "monitor" | "peer" | "widget";
   kind: EventKind;
   /** Short human label — the command or task description. */
   label: string;

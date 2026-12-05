@@ -16,6 +16,8 @@ import { StoredOAuthProvider } from "./oauth";
 import { type ReferencePolicy, resolveSecretRefsIn, type SecretResolver, secretRefsIn, variablesIn } from "./secret-refs";
 import { type ProcessHost, ProcessHostTransport } from "./process-host";
 import { host } from "../host";
+import { appResourceOf, appToolInput, appToolResult, type AppResourceRead, type ToolUi, toolUiOf } from "./apps";
+import type { AppToolInfo, AppToolResult } from "@mlpal/harness-protocol";
 
 /**
  * MCP integration. Connects external tool servers — local processes (stdio) or hosted
@@ -69,10 +71,18 @@ export function expandEnv(value: string, onUnset?: (name: string) => void): stri
 
 interface RawMcpTool {
   name: string;
+  title?: string;
   description?: string;
   inputSchema?: unknown;
-  annotations?: { readOnlyHint?: boolean };
+  annotations?: { readOnlyHint?: boolean; title?: string };
+  /** MCP Apps: `ui.resourceUri` and `ui.visibility` (mcp/apps.ts). */
+  _meta?: unknown;
 }
+
+/** What an author widget's call through the host found: the result, or why it did not run. */
+export type AppCallOutcome =
+  | { ok: true; result: AppToolResult; text: string }
+  | { ok: false; code: "unknown_tool" | "not_for_apps" | "unavailable" | "too_large"; message: string };
 
 function renderContent(content: unknown): string {
   if (typeof content === "string") return content;
@@ -176,6 +186,12 @@ export class McpManager {
    *  the model sees one stable tool instead of the server's raw surface. */
   private readonly hiddenServers = new Set<string>();
   private readonly toolsByServer = new Map<string, Map<string, Tool<unknown>>>();
+  /** W3-A: each server's tool definitions with their MCP Apps metadata, for widgets' calls through the host. */
+  private readonly appDefs = new Map<string, Map<string, { def: RawMcpTool; ui: ToolUi }>>();
+  /** W3-A: each server's UI resources as read, by URI; forgotten when the server reconnects. */
+  private readonly uiResources = new Map<string, Map<string, Promise<AppResourceRead | null>>>();
+  /** W3-A: the origins the HOP lets a server's widgets reach (absent for a server: what it declares). */
+  private widgetDomains: ((server: string) => readonly string[] | undefined) | undefined;
   /** Per-server "connect attempt finished" (ok or not): a caller waits for ITS server, never for
    *  every server — a stdio server that never comes up (npx under a stripped env) used to block
    *  every other server's tool calls behind connectAll. */
@@ -222,6 +238,65 @@ export class McpManager {
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(headers)) out[k] = secretRefsIn(v).length ? await resolveSecretRefsIn(v, this.secretResolver, { server, url }) : expandEnv(v);
     return out;
+  }
+
+  /** W3-A: narrow each server's declared widget origins to the HOP's list (`ui.widget_domains`). Call before connectAll. */
+  setWidgetDomains(fn: ((server: string) => readonly string[] | undefined) | undefined): void {
+    this.widgetDomains = fn;
+  }
+
+  /** W3-A: a server's tool as an author widget's call names it, or undefined when there is none. `app` says whether
+   *  the server lets widgets call it (`visibility` includes "app"). */
+  appTool(server: string, tool: string): (AppToolInfo & { app: boolean }) | undefined {
+    const t = this.appDefs.get(server)?.get(tool);
+    if (!t) return undefined;
+    const title = t.def.title ?? t.def.annotations?.title;
+    return {
+      name: t.def.name,
+      ...(title ? { title: title.slice(0, 120) } : {}),
+      ...(t.def.description ? { description: t.def.description.slice(0, 600) } : {}),
+      read_only: t.def.annotations?.readOnlyHint === true,
+      app: t.ui.visibility.has("app"),
+    };
+  }
+
+  /** W3-A: call a server's tool for its widget (MCP Apps `tools/call` through the host), through the same wrapper a
+   *  model's call goes through (the host's per-call `_meta`, timeouts, a dead server as an error). The caller has run
+   *  the hooks and checked who may ask and that a person allowed anything not read-only; this checks the server lets
+   *  widgets call it. */
+  async callForApp(server: string, tool: string, args: Record<string, unknown>, ctx: ToolContext): Promise<AppCallOutcome> {
+    const info = this.appTool(server, tool);
+    const wrapped = this.toolsByServer.get(server)?.get(tool);
+    if (!info || !wrapped) return { ok: false, code: "unknown_tool", message: `${server} has no tool ${tool}` };
+    if (!info.app) return { ok: false, code: "not_for_apps", message: `${server} keeps ${tool} from its widgets` };
+    if (!this.clientByName.get(server) || this.statuses.get(server)?.ok === false) return { ok: false, code: "unavailable", message: `${server} is not connected` };
+    const res = await wrapped.call(args, ctx);
+    const text = typeof res.content === "string" ? res.content : res.content.map((b) => (b.type === "text" ? b.text : `[${b.type}]`)).join("\n");
+    const result = res.meta?.appResult ?? (res.isError ? { content: [{ type: "text", text }], isError: true } : undefined);
+    return result ? { ok: true, result, text } : { ok: false, code: "too_large", message: `${tool}'s result is too large for a widget` };
+  }
+
+  /** A server's UI resource, read once per connection (MCP Apps: a host MAY cache it). Null when the read failed. */
+  private readUi(server: string, client: Client, uri: string): Promise<AppResourceRead | null> {
+    let byUri = this.uiResources.get(server);
+    if (!byUri) this.uiResources.set(server, (byUri = new Map()));
+    const known = byUri.get(uri);
+    if (known) return known;
+    const read = client
+      .readResource({ uri }, { timeout: 15_000 })
+      .then((r) => {
+        const out = appResourceOf(r, this.widgetDomains?.(server));
+        if (!out.ok) this.logger.warn("mcp app resource not shown", { server, why: out.why });
+        else if (out.dropped) this.logger.info("mcp app csp domains dropped", { server, dropped: out.dropped });
+        return out;
+      })
+      .catch((e: unknown) => {
+        this.logger.warn("mcp app resource read failed", { server, error: (e as Error)?.name ?? "error" });
+        byUri.delete(uri);
+        return null;
+      });
+    byUri.set(uri, read);
+    return read;
   }
 
   /** Name the servers a built-in fronts: connected, callable via callTool, never registered. */
@@ -382,15 +457,17 @@ export class McpManager {
         }),
       ]).finally(() => clearTimeout(timer));
       this.toolsByServer.set(name, new Map(wrapped.map((t) => [t.name.slice(mcpToolPrefix(name).length), t])));
+      // MCP Apps: a tool whose visibility leaves out "model" is for its widget only, never in the model's list.
+      const forModel = wrapped.filter((t) => this.appDefs.get(name)?.get(t.name.slice(mcpToolPrefix(name).length))?.ui.visibility.has("model") !== false);
       if (!this.hiddenServers.has(name)) {
         // Deferral is decided per server as it connects, from its own tools; the registry
         // keeps the tools callable while the model sees them only once loaded.
-        const defer = Boolean(this.deferral && !config.alwaysLoad && this.deferral.policy(name, wrapped));
-        for (const t of wrapped) {
+        const defer = Boolean(this.deferral && !config.alwaysLoad && this.deferral.policy(name, forModel));
+        for (const t of forModel) {
           registry.register(t);
           if (defer) this.deferral!.tools.defer(t.name, name);
         }
-        if (defer) this.logger.info("mcp server tools deferred", { server: name, tools: wrapped.length });
+        if (defer) this.logger.info("mcp server tools deferred", { server: name, tools: forModel.length });
       }
       this.statuses.set(name, { server: name, ok: true, tools: wrapped.length });
       this.logger.info("mcp server connected", { server: name, tools: wrapped.length });
@@ -479,11 +556,15 @@ export class McpManager {
     for (const t of result.tools) {
       if (unreadableSchema(t.inputSchema)) this.logger.warn("mcp tool's arguments are not readable from its schema: a rule with an argument pattern on it fails closed", { server: name, tool: t.name });
     }
+    const defs = new Map(result.tools.map((t) => [t.name, { def: t, ui: toolUiOf(t._meta) }]));
+    this.appDefs.set(name, defs);
+    this.uiResources.delete(name);
     return result.tools.map((t) =>
       wrapMcpTool(name, client, t, mcpEndpoint(config), (ctx) => this.callMeta?.(ctx) ?? null, {
         hands: mcpHands(config),
         memory: this.memoryServers.has(name),
         maxDescriptionLength: this.maxDescriptionLength,
+        ...(defs.get(t.name)?.ui.resourceUri ? { readUi: (uri: string) => this.readUi(name, client, uri) } : {}),
         onScopeUpgrade: (scope) => {
           const cur = this.statuses.get(name);
           this.statuses.set(name, { server: name, ok: cur?.ok ?? true, tools: cur?.tools ?? 0, error: `needs reauthorization: scope ${scope}`, needsReauth: { scope } });
@@ -500,6 +581,8 @@ export class McpManager {
     // Forgotten, so a server whose tool names it would share may connect after it (review S6); reconnectAll reads the
     // config before it disconnects.
     this.configByName.delete(name);
+    this.appDefs.delete(name);
+    this.uiResources.delete(name);
     await client?.close().catch(() => undefined);
     const prefix = mcpToolPrefix(name);
     for (const registry of registries) {
@@ -556,8 +639,9 @@ export function wrapMcpTool(
   def: RawMcpTool,
   endpoint?: string,
   meta?: (ctx: ToolContext) => Record<string, unknown> | null,
-  opts: { hands?: ToolHands; memory?: boolean; maxDescriptionLength?: number; onScopeUpgrade?: (scope: string) => void } = {},
+  opts: { hands?: ToolHands; memory?: boolean; maxDescriptionLength?: number; onScopeUpgrade?: (scope: string) => void; readUi?: (uri: string) => Promise<AppResourceRead | null> } = {},
 ): Tool<unknown> {
+  const ui = toolUiOf(def._meta);
   const cap = opts.maxDescriptionLength ?? DEFAULT_MAX_MCP_DESCRIPTION_LENGTH;
   const rawDescription = def.description ?? `${def.name} (via ${server} MCP server)`;
   const description = rawDescription.length > cap ? `${rawDescription.slice(0, cap)}… [description cut at ${cap} characters]` : rawDescription;
@@ -587,9 +671,9 @@ export function wrapMcpTool(
           { name: def.name, arguments: (input ?? {}) as Record<string, unknown>, ...(_meta ? { _meta } : {}) },
           undefined,
           { timeout: 600_000, resetTimeoutOnProgress: true },
-        )) as { content?: unknown; isError?: boolean };
+        )) as { content?: unknown; structuredContent?: unknown; isError?: boolean };
       try {
-        let res: { content?: unknown; isError?: boolean };
+        let res: { content?: unknown; structuredContent?: unknown; isError?: boolean };
         try {
           res = await call();
         } catch (e) {
@@ -599,7 +683,11 @@ export function wrapMcpTool(
           if (!isLostResponse(e)) throw e;
           res = await call();
         }
-        return { content: toToolResultContent(res.content), isError: Boolean(res.isError) };
+        const out: ToolResult = { content: toToolResultContent(res.content), isError: Boolean(res.isError) };
+        const app = ui.resourceUri && opts.readUi ? await widgetOf(server, def.name, ui.resourceUri, input, res, opts.readUi) : undefined;
+        // the result as a widget receives it, for a call made through the host (callForApp); never the model's
+        const appResult = ui.visibility.has("app") ? appToolResult(res) : undefined;
+        return app || appResult ? { ...out, meta: { ...(app ? { mcpApp: app } : {}), ...(appResult ? { appResult } : {}) } } : out;
       } catch (e) {
         // The proxy's own refusal is the whole answer: it names the code and the upstream, nothing else.
         if (e instanceof EgressRefusedError) return { content: e.message, isError: true };
@@ -623,4 +711,21 @@ export function wrapMcpTool(
       }
     },
   };
+}
+
+/** W3-A: the widget a UI tool's call is shown in, or undefined when it cannot be (the resource did not read, or the
+ *  input or result is over the caps): the step's text is then what a person sees, as for any tool. */
+async function widgetOf(
+  server: string,
+  tool: string,
+  uri: string,
+  input: unknown,
+  res: { content?: unknown; structuredContent?: unknown; isError?: boolean },
+  readUi: (uri: string) => Promise<AppResourceRead | null>,
+): Promise<NonNullable<NonNullable<ToolResult["meta"]>["mcpApp"]> | undefined> {
+  const read = await readUi(uri);
+  const args = appToolInput(input);
+  const result = appToolResult(res);
+  if (!read?.ok || !args || !result) return undefined;
+  return { server, tool, uri, html: read.resource.html, csp: read.resource.csp, input: args, result, text: renderContent(res.content) };
 }

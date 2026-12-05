@@ -1,6 +1,6 @@
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { BLOCK_ID, CONTROL, HOME_BLOCK_KINDS, HOME_LIMITS, HOP_UI_DETAILS, PERSONALISE_ALLOW, type HomeBlockKind, type HomePersonalise, type HopUiDetail, type HopUiView } from "@mlpal/harness-protocol";
+import { BLOCK_ID, CONTROL, HOME_BLOCK_KINDS, HOME_LIMITS, APP_LIMITS, CSP_ORIGIN, HOP_UI_APPS, HOP_UI_DETAILS, PERSONALISE_ALLOW, type HomeBlockKind, type HomePersonalise, type HopUiApps, type HopUiDetail, type HopUiView } from "@mlpal/harness-protocol";
 import { z } from "zod";
 
 /**
@@ -89,6 +89,16 @@ export const uiSchema = z
       .optional(),
     detail: detailSchema.optional(),
     personalise: personaliseSchema.optional(),
+    /** W3-A: which apps run in a sealed frame (DISPLAY-PROTOCOL-v0 §9.4): none, the author's widgets, or those and
+     *  model-written apps. Absent: both in a person's own workspace; a hosted page never runs a model-written app. */
+    apps: z.enum(HOP_UI_APPS, { errorMap: () => ({ message: "apps is none, author or author_and_model" }) }).optional(),
+    /** W3-A: per MCP server, the only origins its widgets may reach, narrowing what the server declares (`[]`: none). */
+    widget_domains: z
+      .record(
+        z.string().min(1).max(128),
+        z.array(z.string().max(APP_LIMITS.domainChars).regex(CSP_ORIGIN, "a widget domain is https:// or wss:// and a lowercase host, an optional *. and port")).max(APP_LIMITS.domains),
+      )
+      .optional(),
   })
   .strict()
   .superRefine((ui, ctx) => {
@@ -131,6 +141,8 @@ export interface HopUi {
   detail?: HopUiDetail;
   /** Normalised: `allow` and `lock` always present when it is not `false`. */
   personalise?: HomePersonalise;
+  apps?: HopUiApps;
+  widgetDomains?: Record<string, string[]>;
 }
 
 /** Whether `abs` is strictly inside `root`, by its text and after links (a path that does not resolve: by its text). */
@@ -199,6 +211,8 @@ export function resolveUi(value: string | UiSection, dir: string, confine: (abs:
     ...(blocks ? { home: { ...(headline !== undefined ? { headline } : {}), blocks } } : {}),
     ...(section.detail ? { detail: section.detail } : {}),
     ...(personalise !== undefined ? { personalise } : {}),
+    ...(section.apps ? { apps: section.apps } : {}),
+    ...(section.widget_domains ? { widgetDomains: section.widget_domains } : {}),
   };
 }
 
@@ -222,5 +236,7 @@ export function describeUi(ui: HopUi): HopUiView {
       : {}),
     ...(ui.detail ? { detail: ui.detail } : {}),
     ...(ui.personalise !== undefined ? { personalise: ui.personalise === false ? false : { allow: [...ui.personalise.allow], lock: [...ui.personalise.lock] } } : {}),
+    ...(ui.apps ? { apps: ui.apps } : {}),
+    ...(ui.widgetDomains ? { widget_domains: ui.widgetDomains } : {}),
   };
 }

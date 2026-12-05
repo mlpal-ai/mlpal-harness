@@ -11,6 +11,7 @@ import type { ToolsAdminClientMessage, ToolsAdminErrorCode, ToolsAdminServerMess
 import type { MemoryClientMessage, MemoryErrorCode, MemoryServerMessage } from "./memory.js";
 import type { UiStateClientMessage, UiStateErrorCode, UiStateServerMessage } from "./ui-state.js";
 import type { Usage } from "./usage.js";
+import type { AppCallMessage, AppCallResultMessage } from "./apps.js";
 
 /**
  * The wire protocol between a yodex frontend (web, VS Code, the workspace UI, a remote CLI) and
@@ -117,6 +118,7 @@ export type ServerCapability =
   | "memory_trace" // W2-K (memory.ts): a memory tool's tool_result carries `memory`, what the call read, kept or forgot
   | "memory_correct" // W2-K (memory.ts): memory_correct / memory_corrections; the serve corrects with its own memory credential
   | "viewer" // 0.32.0: under "principal", the front's signed X-Harness-Viewer claim is verified and `ready.viewer` names the publication's author
+  | "apps" // (W3-A) the sealed app frame is served at `app-frame` beside the page, and app_call runs an author widget's own server tools (apps.ts)
   | "session_search" // 0.33.0: GET session-search beside the page, behind the same cookie: the sessions' words, a bounded page at a time (session-search.ts)
   | "voice_input" // 0.34.0: POST voice-input beside the page, behind the same cookie: one short recording in, its words out, with the serve's own credential (voice-input.ts)
   | "session_canvas" // 0.34.0 (ui-state.ts): get_canvas / set_canvas, what a person chose about a session's canvas, kept beside it
@@ -661,7 +663,9 @@ export type ClientMessage =
   | ToolsAdminClientMessage
   | MemoryClientMessage
   /** W3-C (capabilities "session_canvas", "home_overlay"): ui-state.ts. */
-  | UiStateClientMessage;
+  | UiStateClientMessage
+  /** (capability "apps") apps.ts. */
+  | AppCallMessage;
 
 export type ServerMessage =
   | {
@@ -812,6 +816,8 @@ export type ServerMessage =
   | MemoryServerMessage
   /** W3-C (capabilities "session_canvas", "home_overlay"): ui-state.ts. */
   | UiStateServerMessage
+  /** (capability "apps") apps.ts. */
+  | AppCallResultMessage
   | {
       type: "error";
       message: string;
