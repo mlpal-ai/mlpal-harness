@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+### Protocol 0.35.0: apps in a sealed frame (additive, 2026-12-05)
+
+W3-A (DISPLAY-PROTOCOL-v0 §9), merged onto 0.34.0 (next/harness-2026-12-05b):
+
+- `ServerCapability` gains `apps`: the sealed app frame is served at `app-frame` beside the page (`APP_FRAME_PATH`,
+  `APP_FRAME_HTML`, `appFrameCsp` / `appFrameHeaders`, `appFrameQuery` / `parseAppFrameQuery`; `display/app-frame.ts`),
+  and `app_call` runs an author widget's own server tools (`apps.ts`).
+- Types (`display/app.ts`): a new envelope level `app` (`AppDisplay`, `appDisplaySchema`, kinds `APP_KINDS`: `app`, a
+  model-written page, and `mcp_app`, an MCP Apps widget of the HOP author's server), its `AppSpec` / `AppCsp` /
+  `AppToolResult`, the policy each envelope records (`AppPolicyDecision`, `APP_POLICY_REASONS`, `decideApp`) and
+  `APP_LIMITS`. A withheld app carries only its fallback. `DisplayEnvelope` includes `AppDisplay`; it travels beside the
+  others and is parsed by its own schema.
+- `Show` takes `kind: "app"` (`spec: {html, height?}`, `checkAppShowSpec`) where the run's policy allows one, else
+  `KIND_NOT_ALLOWED` with the reason. An app is drawn in the thread: a canvas `placement` or a `replaces` on it is
+  dropped with a notice the model reads.
+- hop.yaml `ui.apps` (`HOP_UI_APPS`: `none` | `author` | `author_and_model`; absent: both in a person's own workspace,
+  and a hosted page never runs a model-written app) and `ui.widget_domains` (per MCP server, the only origins its
+  widgets may reach, narrowing what the server declares), carried on `HopUiView` and `HomeView`.
+- Messages: `app_call` (`AppCallMessage`) answered `app_call_result` (`AppCallResultMessage`): `done`, `refused` with
+  an `AppCallRefusal` (`unknown_tool`, `not_for_apps`, `not_allowed`, `too_large`, `unavailable`, `unknown_session`,
+  `approval_invalid`, `declined`, `busy`), or `needs_approval` with a single-use `approval_id` that expires after
+  `APP_APPROVAL_TTL_S`; the call runs when sent again with the id and the person's decision. A tool the server marks
+  read-only runs at once. The approval `AskCause` gains `app`.
+- Consumers (yodex serve, the web UI) pin 0.35.0; an older client ignores each one.
+
 ### Protocol 0.34.0: voice input, the session's canvas and the person's home, Show `replaces` (additive, 2026-12-05)
 
 One version for two additive changes merged together (next/harness-2026-12-05):

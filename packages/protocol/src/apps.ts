@@ -35,8 +35,8 @@ export interface AppToolInfo {
 }
 
 /** Why a call was refused without running: no such server or tool, a tool the server keeps from apps (`visibility`
- *  without "app"), one the HOP does not allow, arguments too large, or a server that is not connected. */
-/** `approval_invalid`: an approval id that is unknown, spent, expired or bound to another call. `declined`: the person
+ *  without "app"), one the HOP does not allow, arguments too large, or a server that is not connected.
+ *  `approval_invalid`: an approval id that is unknown, spent, expired or bound to another call. `declined`: the person
  *  said no. `busy`: over this session's rate. */
 export type AppCallRefusal = "unknown_tool" | "not_for_apps" | "not_allowed" | "too_large" | "unavailable" | "unknown_session" | "approval_invalid" | "declined" | "busy";
 

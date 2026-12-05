@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import {
+  APP_FRAME_PATH,
+  HOP_UI_APPS,
+  appDisplaySchema,
+  checkShowInput,
+  type AppCallRefusal,
+  type AskCause,
   attachmentPath,
   toolResultBlocksSchema,
   uploadSourceSchema,
@@ -297,12 +303,66 @@ describe("0.22.4 (SandboxRefusal: the remote sandbox at capacity)", () => {
   });
 });
 
-describe("0.34.0 (voice_input; session canvas and home overlay; Show replaces; ui.personalise; additive)", () => {
+describe("0.35.0 (apps: the sealed app frame, app_call, ui.apps; additive)", () => {
   test("version", () => {
-    expect(HARNESS_PROTOCOL_VERSION).toBe("0.34.0");
-    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.34.0");
+    expect(HARNESS_PROTOCOL_VERSION).toBe("0.35.0");
+    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.35.0");
   });
 
+  test("a serve may offer apps; a widget's call and its three answers are typed and survive the wire", () => {
+    const capability: ServerCapability = "apps";
+    const call = { type: "app_call", requestId: "r1", sessionId: "s1", blockId: "counter-1", server: "counter", tool: "increment", arguments: { by: 1 } } satisfies ClientMessage;
+    const again = { ...call, requestId: "r2", approval: { id: "ap_1", decision: "allow" as const } } satisfies ClientMessage;
+    const tool = { name: "increment", read_only: false };
+    const answers: ServerMessage[] = [
+      { type: "app_call_result", requestId: "r1", outcome: "needs_approval", tool, approval_id: "ap_1", expires_in_s: 120, arguments: { by: 1 } },
+      { type: "app_call_result", requestId: "r2", outcome: "done", tool, result: { content: [{ type: "text", text: "2" }] } },
+      { type: "app_call_result", requestId: "r3", outcome: "refused", code: "approval_invalid", message: "m" },
+    ];
+    const refusal: AppCallRefusal = "declined";
+    // @ts-expect-error the refusals are a closed set
+    const other: AppCallRefusal = "timeout";
+    const cause: AskCause = "app";
+    const back = JSON.parse(JSON.stringify({ call, again, answers })) as { call: ClientMessage; again: ClientMessage; answers: ServerMessage[] };
+    expect(back.again.type === "app_call" && back.again.approval).toEqual({ id: "ap_1", decision: "allow" });
+    expect(back.answers.map((a) => (a.type === "app_call_result" ? a.outcome : null))).toEqual(["needs_approval", "done", "refused"]);
+    expect([capability, APP_FRAME_PATH, refusal, other, cause]).toEqual(["apps", "app-frame", "declined", "timeout", "app"]);
+  });
+
+  test("an app envelope rides beside the others; a HOP's ui and home say which apps run", () => {
+    const app: DisplayEnvelope = {
+      v: 1,
+      block_id: "sim-1",
+      revision: 1,
+      op: "snapshot",
+      level: "app",
+      kind: "app",
+      fallback: { text: "A reorder-point simulator: at 2,400 units an order, stock stays above 1,500." },
+      source: { by: "model" },
+      policy: { allowed: true, reason: "default", hosted: false },
+      status: "ok",
+      spec: { html: "<p>sim</p>", sha256: "a".repeat(64) },
+    };
+    expect(appDisplaySchema.safeParse(app).success).toBe(true);
+    const ui: Pick<HopUiView, "apps" | "widget_domains"> = { apps: "author", widget_domains: { counter: ["https://api.example.com"] } };
+    const home: Pick<HomeView, "apps"> = { apps: "none" };
+    // @ts-expect-error ui.apps is none, author or author_and_model
+    const all: Pick<HopUiView, "apps"> = { apps: "all" };
+    expect([HOP_UI_APPS, ui.apps, home.apps, all.apps]).toEqual([["none", "author", "author_and_model"], "author", "none", "all"]);
+  });
+
+  test("an app is shown in the thread: Show drops canvas placement and replaces from it, with a notice", () => {
+    const fallback = { text: "A reorder-point simulator: at 2,400 units an order, stock stays above 1,500." };
+    const r = checkShowInput({ block_id: "sim-1", kind: "app", spec: { html: "<p>sim</p>" }, fallback, placement: { surface: "canvas" }, replaces: "fig-1" }, { apps: true });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.show.placement).toBeUndefined();
+    expect(r.show.replaces).toBeUndefined();
+    expect(r.show.notices).toEqual(["placement: an app is shown in the thread, not on the canvas", "replaces: an app takes a place of its own and replaces no block"]);
+  });
+});
+
+describe("0.34.0 (voice_input; session canvas and home overlay; Show replaces; ui.personalise; additive)", () => {
   test("a serve may offer voice_input, session_canvas and home_overlay; a client asks for a canvas and a home overlay", () => {
     const capabilities: ServerCapability[] = ["voice_input", "session_canvas", "home_overlay"];
     const asks: ClientMessage[] = [
