@@ -76,6 +76,16 @@ describe("Show kind app", () => {
     });
   }
 
+  test("an app asked onto the canvas or in place of a block is shown in the thread, and the model is told", async () => {
+    const { call } = showTool(WEB, { hosted: false });
+    // fig-1 was never shown: a block's replaces would be refused, so passing proves an app's was dropped first
+    const r = await call(appShow({ placement: { surface: "canvas" }, replaces: "fig-1" }));
+    expect(modelText(r)).toBe("Shown sim-1 r1 (app) in the thread.\nNote: placement: an app is shown in the thread, not on the canvas.\nNote: replaces: an app takes a place of its own and replaces no block.");
+    const [e] = r.meta!.display as AppDisplay[];
+    expect(appDisplaySchema.safeParse(e).success).toBe(true);
+    expect(e).not.toHaveProperty("placement");
+  });
+
   test("a client that does not draw apps is refused the same way", async () => {
     const r = await showTool(BLOCKS_ONLY).call(appShow());
     expect(modelText(r)).toContain("this person's client does not run apps");

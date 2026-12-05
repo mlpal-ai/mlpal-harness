@@ -282,7 +282,8 @@ describe("Show: replaces (W3-C): a new block in an earlier one's place", () => {
     const { call } = tool();
     await call(chart());
     await call(chart());
-    expect((await call(chart({ block_id: "fig-2", replaces: "fig-1" }))).meta?.display?.[0]?.replaces).toEqual({ block_id: "fig-1", revision: 2 });
+    const shown = (await call(chart({ block_id: "fig-2", replaces: "fig-1" }))).meta?.display?.[0];
+    expect(shown?.level === "block" ? shown.replaces : undefined).toEqual({ block_id: "fig-1", revision: 2 });
   });
 
   test("refused, with the fallback shown meanwhile: a replaces naming no block of the session, or the block itself", async () => {

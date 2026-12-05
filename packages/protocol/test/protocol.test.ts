@@ -329,7 +329,7 @@ describe("0.35.0 (apps: the sealed app frame, app_call, ui.apps; additive)", () 
     expect([capability, APP_FRAME_PATH, refusal, other, cause]).toEqual(["apps", "app-frame", "declined", "timeout", "app"]);
   });
 
-  test("an app envelope rides beside the others; a HOP's ui and home say which apps run", () => {
+  test("an app envelope rides beside the others; a HOP's ui says which apps run", () => {
     const app: DisplayEnvelope = {
       v: 1,
       block_id: "sim-1",
@@ -345,10 +345,9 @@ describe("0.35.0 (apps: the sealed app frame, app_call, ui.apps; additive)", () 
     };
     expect(appDisplaySchema.safeParse(app).success).toBe(true);
     const ui: Pick<HopUiView, "apps" | "widget_domains"> = { apps: "author", widget_domains: { counter: ["https://api.example.com"] } };
-    const home: Pick<HomeView, "apps"> = { apps: "none" };
     // @ts-expect-error ui.apps is none, author or author_and_model
     const all: Pick<HopUiView, "apps"> = { apps: "all" };
-    expect([HOP_UI_APPS, ui.apps, home.apps, all.apps]).toEqual([["none", "author", "author_and_model"], "author", "none", "all"]);
+    expect([HOP_UI_APPS, ui.apps, all.apps] as unknown[]).toEqual([["none", "author", "author_and_model"], "author", "all"]);
   });
 
   test("an app is shown in the thread: Show drops canvas placement and replaces from it, with a notice", () => {

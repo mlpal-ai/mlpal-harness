@@ -19,7 +19,7 @@ W3-A (DISPLAY-PROTOCOL-v0 §9), merged onto 0.34.0 (next/harness-2026-12-05b):
   dropped with a notice the model reads.
 - hop.yaml `ui.apps` (`HOP_UI_APPS`: `none` | `author` | `author_and_model`; absent: both in a person's own workspace,
   and a hosted page never runs a model-written app) and `ui.widget_domains` (per MCP server, the only origins its
-  widgets may reach, narrowing what the server declares), carried on `HopUiView` and `HomeView`.
+  widgets may reach, narrowing what the server declares), carried on `HopUiView`.
 - Messages: `app_call` (`AppCallMessage`) answered `app_call_result` (`AppCallResultMessage`): `done`, `refused` with
   an `AppCallRefusal` (`unknown_tool`, `not_for_apps`, `not_allowed`, `too_large`, `unavailable`, `unknown_session`,
   `approval_invalid`, `declined`, `busy`), or `needs_approval` with a single-use `approval_id` that expires after
