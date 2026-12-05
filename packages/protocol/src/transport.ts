@@ -751,6 +751,8 @@ export type ServerMessage =
       pendingQueue?: PendingQueuedRun[];
       /** 0.26.0 (capability "secret_reveal"): the reveal cards of this page of history, with their state. */
       secretReveals?: SecretRevealCard[];
+      /** 0.37.0 (capability "briefs", briefs.ts): the session's budget, on the newest page (no `before`). */
+      budget?: BudgetView;
     }
   | { type: "models"; requestId?: string; models: Array<{ tag: string; displayName: string }> }
   /** yodex/2 (capability "mail"): how a `send` was delivered. `sent` = a run is live on the
