@@ -20,6 +20,9 @@ export interface DisplayPolicy {
   marks: ReadonlySet<string>;
   /** W3-A: the client draws the `app` level, and what may run in it here (apps.ts). */
   apps?: AppsPolicy;
+  /** 0.37.0: the client draws the engine's `criteria` block (named in `run.display.kinds`); otherwise it gets the
+   *  block's text. Never a Show kind. */
+  criteria: boolean;
 }
 
 /** `media`: the engine can read this run's workspace files (local hands), so a media kind can be checked. A media kind
@@ -44,7 +47,7 @@ export function resolveDisplay(caps: DisplayCaps, opts: { media?: boolean; apps?
   const media = [...kinds].some((k) => isMediaKind(k));
   const marks = new Set<string>(CHART_OPTIONAL_MARKS.filter((m) => caps.marks?.includes(m)));
   const apps = resolveApps(caps, opts.apps);
-  return { client: caps.client, viewport: caps.viewport, kinds, marks, ...(media && formats ? { formats } : {}), ...(apps ? { apps } : {}) };
+  return { client: caps.client, viewport: caps.viewport, kinds, marks, criteria: caps.kinds?.includes("criteria") === true, ...(media && formats ? { formats } : {}), ...(apps ? { apps } : {}) };
 }
 
 /** The smallest valid spec of each kind, shown to the model (a test holds each to validateBlock). */

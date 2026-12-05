@@ -21,8 +21,13 @@ export type MoreBlockKind = (typeof MORE_BLOCK_KINDS)[number];
 export const BLOCK_KINDS = [...DEFAULT_BLOCK_KINDS, ...MORE_BLOCK_KINDS] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
 
+/** 0.37.0: block kinds the engine itself writes (criteria.ts), never Show: offered only to a client that names them in
+ *  `run.display.kinds`; any other display client gets the block's text fallback. */
+export const HOST_BLOCK_KINDS = ["criteria"] as const;
+export type HostBlockKind = (typeof HOST_BLOCK_KINDS)[number];
+
 /** Kinds only the host draws (§7.2); the model emitting one is refused `HOST_OWNED_KIND`. */
-export const HOST_OWNED_KINDS: ReadonlySet<string> = new Set(["approval"]);
+export const HOST_OWNED_KINDS: ReadonlySet<string> = new Set(["approval", ...HOST_BLOCK_KINDS]);
 
 export function isBlockKind(kind: string): kind is BlockKind {
   return (BLOCK_KINDS as readonly string[]).includes(kind);

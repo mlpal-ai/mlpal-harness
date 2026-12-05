@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { McpAppResult } from "../display/apps";
 import type { AppToolResult } from "@mlpal/harness-protocol";
-import type { DisplayEnvelope, ModelRefusal, SandboxRefusal, SubagentEvent, SubagentStreamEvent, ToolAskDetail, ToolResultBlocks, Usage } from "@mlpal/harness-protocol";
+import type { CriteriaSpec, DisplayEnvelope, ModelRefusal, SandboxRefusal, SubagentEvent, SubagentStreamEvent, ToolAskDetail, ToolResultBlocks, Usage } from "@mlpal/harness-protocol";
 import type { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { host } from "../host";
@@ -136,6 +136,9 @@ export interface ToolResult {
     mcpApp?: McpAppResult;
     /** W3-A: an MCP tool's result as a widget receives it (structuredContent kept), for a call through the host. */
     appResult?: AppToolResult;
+    /** 0.37.0: the session's acceptance criteria after this call changed them (the Criteria tool), copied onto the
+     *  event as `criteria` whatever the run's client draws. */
+    criteria?: CriteriaSpec;
   };
 }
 

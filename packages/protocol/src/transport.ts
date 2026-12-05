@@ -1,4 +1,4 @@
-import type { AnswerScope, AskWhy, StandingAllow, StandingAllowRef, StandingAllowRefusal } from "./approval.js";
+import type { AnswerScope, AskWhy, ProjectAllowOffer, StandingAllow, StandingAllowRef, StandingAllowRefusal } from "./approval.js";
 import type { Author } from "./author.js";
 import type { ContentBlock } from "./content.js";
 import type { PeerMessage } from "./control.js";
@@ -12,6 +12,7 @@ import type { MemoryClientMessage, MemoryErrorCode, MemoryServerMessage } from "
 import type { UiStateClientMessage, UiStateErrorCode, UiStateServerMessage } from "./ui-state.js";
 import type { Usage } from "./usage.js";
 import type { AppCallMessage, AppCallResultMessage } from "./apps.js";
+import type { CriteriaCounts, CriteriaRefusal, CriterionInput, CriterionServed, CriterionWaiver } from "./criteria.js";
 
 /**
  * The wire protocol between a yodex frontend (web, VS Code, the workspace UI, a remote CLI) and
@@ -66,6 +67,9 @@ export interface SessionSummary {
   /** 0.31.0: when the server last relayed an event of this session's live run, a sub-agent's counting for its parent
    *  (ISO 8601). Present on live sessions only; it tells a quiet run from a working one to a client not attached to it. */
   lastEventAt?: string;
+  /** 0.37.0 (capability "criteria"): the session's acceptance criteria as counts (an inbox row's "1 not met"); absent
+   *  when it has none. */
+  criteria?: CriteriaCounts;
 }
 
 /** 0.26.5 (capability "incognito"): a session's memory, fixed when the session is created. `on`: the engine reads and
@@ -124,6 +128,8 @@ export type ServerCapability =
   | "session_canvas" // 0.34.0 (ui-state.ts): get_canvas / set_canvas, what a person chose about a session's canvas, kept beside it
   | "home_overlay" // 0.34.0 (ui-state.ts): get_home_overlay / set_home_overlay, the person's own layer over a HOP's home
   | "standing_allows" // 0.36.0 (approval.ts): list_allows / revoke_allow, the allows a person gave that still answer asks; a workspace's own serve only
+  | "project_allow" // 0.37.0 (approval.ts ProjectAllowOffer): "Always allow in this project" on a mode's ask; a workspace's own serve only
+  | "criteria" // 0.37.0 (criteria.ts): run.criteria and run.waive, the engine's Criteria tool, permission_request.criterion, SessionSummary.criteria
   | "attachment_files"; // 0.29.0: run.blocks' inline images and PDFs are kept in the workspace's uploads/ and the history carries an upload reference (content.ts uploadSourceSchema); the bytes are at attachments/<sha256> beside the page, behind the same cookie
 
 /** 0.22.0: a schedule as a client writes it (SCHEDULES-WIRE.md §1). `cadence`: `every <dur>` | `daily@HH:MM` | a
@@ -580,6 +586,13 @@ export type ClientMessage =
        *  never has (a page from before 0.29.0), each reference is a text block naming the file, so its turn still
        *  shows the person's words. */
       attachmentFiles?: true;
+      /** 0.37.0 (capability "criteria"): what "done" means for this session from this turn on, as the person states it
+       *  (`parseRunCriteria`: at most 12 plain sentences of at most 200 characters, ids unique). Absent: the session's
+       *  criteria stand; empty: cleared. An invalid list is refused `criteria_invalid`; nothing runs. */
+      criteria?: CriterionInput[];
+      /** 0.37.0 (capability "criteria"): criteria the person waives on this turn (only a person waives). An id that names
+       *  no criterion of the session is dropped. An invalid list is refused `criteria_invalid`. */
+      waive?: CriterionWaiver[];
     }
   /** Steer a session. yodex/2 (capability "mail"): `requestId` is echoed on the send_result. */
   | { type: "send"; requestId?: string; sessionId: string; text: string }
@@ -704,9 +717,14 @@ export type ServerMessage =
       askDetail?: ToolAskDetail;
       /** U3: why the person is asked, from the engine (and the host's judge): the card's "Why am I being asked?". */
       why?: AskWhy;
+      /** 0.37.0 (capability "criteria"): the acceptance criterion the agent said it is working toward when it made this
+       *  call (`CriteriaSpec.working_on`), for the card's evidence. Absent when it said none. */
+      criterion?: CriterionServed;
       /** U3: the allows this ask takes, as `permission_response.scope`. Absent: only "once" (an older serve). A
        *  person-only ask (a safety edge, an unchecked policy, a paid call) offers "once" alone. */
       offers?: AnswerScope[];
+      /** 0.37.0 (capability "project_allow"): the rule a "project" answer writes. Present exactly when `offers` has it. */
+      projectAllow?: ProjectAllowOffer;
       /** U3: what a "session" answer covers, in words ("git commands"; a tool's name). Present when `offers` has it. */
       grantCovers?: string;
     }
@@ -881,7 +899,9 @@ export type ErrorCode =
   /** W3-C (capabilities "session_canvas", "home_overlay"): ui-state.ts. */
   | UiStateErrorCode
   /** 0.36.0 (capability "standing_allows"): approval.ts. */
-  | StandingAllowRefusal;
+  | StandingAllowRefusal
+  /** 0.37.0 (capability "criteria"): criteria.ts. */
+  | CriteriaRefusal;
 
 /** P2 1.1 (capability "queue"): the run was queued on the session's inbox behind another holder's turn. `position` is
  *  the store's (1 = next to run; answers to open asks go first), null when the item no longer waits (a replay of one
@@ -952,4 +972,4 @@ export const CLOSE_PRINCIPAL_REFUSED = { code: 4403, reason: "principal refused"
 
 /** This package's version, sent as `ready.engine.harnessProtocol`. Kept equal to package.json
  *  (a test checks). */
-export const HARNESS_PROTOCOL_VERSION = "0.36.0";
+export const HARNESS_PROTOCOL_VERSION = "0.37.0";

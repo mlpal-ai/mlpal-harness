@@ -1,4 +1,5 @@
 import type { AskAnswered, AskWhy } from "./approval.js";
+import type { CriteriaSpec, CriterionInput, CriterionWaiver } from "./criteria.js";
 import type { Author } from "./author.js";
 import type { ToolResultBlocks } from "./content.js";
 import type { DisplayEnvelope } from "./display/envelope.js";
@@ -59,6 +60,11 @@ export interface UserEvent {
   /** P3 2.6 / P2 1.1: the request this turn opened for (the message's `requestId`, an inbox item's `request_id`), on a
    *  person's turn the host names one for: a message's turn is the one whose `user` and `done` carry its id. */
   requestId?: string;
+  /** 0.37.0: the acceptance criteria the person set on this turn (`run.criteria`, checked); empty: cleared. The model
+   *  reads them after the person's words. */
+  criteria?: CriterionInput[];
+  /** 0.37.0: the criteria the person waived on this turn (`run.waive`, each naming a criterion of the session). */
+  waived?: CriterionWaiver[];
 }
 
 export interface AssistantEvent {
@@ -103,6 +109,9 @@ export interface ToolResultEvent {
   /** W2-K (capability "memory_trace", memory.ts): what a memory tool's call read, kept or forgot, made by the engine
    *  from the call and its answer. Render-only, like `diff`. */
   memory?: MemoryTrace;
+  /** 0.37.0 (criteria.ts): the session's acceptance criteria after a Criteria call changed them, made by the engine.
+   *  Render-only, like `diff`; kept whatever the run's client draws, so the state never depends on a display. */
+  criteria?: CriteriaSpec;
   isError: boolean;
   ts: string;
 }

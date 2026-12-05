@@ -1,6 +1,7 @@
 import type { BlockDisplay, TextDisplay } from "./display/envelope.js";
 import type { HomePersonalise } from "./ui-state.js";
 import type { HopUiApps } from "./display/app.js";
+import type { CriterionInput } from "./criteria.js";
 
 /**
  * The HOP-shaped home (WAVE-3-HOP-SHAPED-HOME §2–3, DISPLAY-PROTOCOL-v0 §11), first version: a HOP's author declares
@@ -57,6 +58,16 @@ export interface HopUiView {
   apps?: HopUiApps;
   /** (W3-A) Per MCP server, the only origins its widgets may reach; absent when hop.yaml does not set it. */
   widget_domains?: Record<string, string[]>;
+  /** 0.37.0 (criteria.ts): default acceptance criteria per kind of task, for the person to pick when starting a run
+   *  (`run.criteria`); absent when hop.yaml declares none. */
+  criteria?: HopCriteriaTask[];
+}
+
+/** 0.37.0: one kind of task a HOP declares default criteria for (`ui.criteria`). `task` names it as a person would pick
+ *  it ("Fix a failing test"); a starter of the same words offers these criteria with it. */
+export interface HopCriteriaTask {
+  task: string;
+  items: CriterionInput[];
 }
 
 /**

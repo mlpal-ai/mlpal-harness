@@ -7,6 +7,11 @@ import {
   type Author,
   type ModelFallbackEvent,
   type ContentBlock,
+  criteriaCounts,
+  type CriteriaCounts,
+  type CriterionInput,
+  type CriterionServed,
+  type CriterionWaiver,
   type DisplayCaps,
   type DisplayEnvelope,
   type ToolAskDetail,
@@ -28,7 +33,9 @@ import {
   type ToolUseBlock,
   type Usage,
   type UserEvent,
+  foldCriteria,
 } from "@mlpal/harness-protocol";
+import { CRITERIA_INSTRUCTIONS, createCriteriaTool, type CriteriaTool } from "../criteria";
 import { memoryTrace } from "../memory/trace";
 import { redactText } from "../obs/redact";
 import { maybeCompact, renderTranscript } from "../context/compaction";
@@ -258,6 +265,9 @@ export interface AgentConfig {
    *  after the host's tool filter (a HOP's allowlist does not remove it; a deny rule refuses it) until the HOP `ui:`
    *  slice lets an author narrow display. */
   display?: DisplayCaps;
+  /** 0.37.0: the session has acceptance criteria (set on this run, or before): the engine offers its Criteria tool and
+   *  the system prompt's section on them. Absent: neither (a session without criteria pays nothing for the feature). */
+  criteria?: boolean;
   /** W3-A: where this engine runs, for the app policy (display/apps.ts): the HOP's `ui.apps` and whether this is a
    *  hosted page. Absent: a person's own workspace with no HOP setting (author widgets and model-written apps on, for a
    *  client that draws the `app` level). */
@@ -313,11 +323,19 @@ export interface TurnInput {
   blocks?: ContentBlock[];
   /** Who is speaking — human by default, or a peer agent for inter-agent injection. */
   author?: Author;
+  /** 0.37.0: the acceptance criteria the person sets on this turn (checked by the host: `parseRunCriteria`); empty
+   *  clears them. Recorded on the turn's `user` entry. */
+  criteria?: CriterionInput[];
+  /** 0.37.0: criteria the person waives on this turn (checked by the host). Ids that name no criterion of the session
+   *  are dropped; the rest are recorded on the turn's `user` entry. */
+  waive?: CriterionWaiver[];
 }
 
 function now(): string {
   return new Date().toISOString();
 }
+
+const NO_CRITERIA: CriteriaCounts = { total: 0, met: 0, not_met: 0, waived: 0 };
 
 /** A person's answer to a park (`approve`): `principal` is who answered, when the host verified one (U3). */
 export interface ApprovalAnswer {
@@ -364,6 +382,8 @@ export interface AskContext {
    *  detail refined (GenerateImage asks the gateway what it will make, within its limit), which is then what the
    *  person approves and what the call is told it was shown. Not called: no refinement, the card is `askDetail`. */
   resolveAskDetail?: () => Promise<ToolAskDetail>;
+  /** 0.37.0: the acceptance criterion the agent said it works toward when it made the call, for the card's evidence. */
+  criterion?: CriterionServed;
 }
 
 /** An ask only the person may answer, one action at a time: a §10 safety edge, a call a policy hook got no verdict
@@ -747,6 +767,8 @@ export class AgentSession {
   private showTool: ShowTool | null = null;
   /** What this run's client draws, or null (no display: a tool's envelopes are dropped). */
   private readonly displayPolicy: DisplayPolicy | null;
+  /** 0.37.0: the Criteria tool, on a session with acceptance criteria. */
+  private criteriaTool: CriteriaTool | null = null;
 
   constructor(private readonly cfg: AgentConfig) {
     this.maxTokens = cfg.maxTokens ?? 8192;
@@ -755,8 +777,10 @@ export class AgentSession {
     const localFiles = (cfg.tools.handsRestriction ?? ["local"]).includes("local");
     const policy = cfg.display ? resolveDisplay(cfg.display, { media: localFiles, ...(cfg.apps ? { apps: cfg.apps } : {}) }) : null;
     this.displayPolicy = policy;
-    this.tools = policy ? this.withShow(policy) : cfg.tools;
-    this.systemPrompt = policy ? `${cfg.systemPrompt}\n\n${displayInstructions(policy)}` : cfg.systemPrompt;
+    const shown = policy ? this.withShow(policy) : cfg.tools;
+    this.tools = cfg.criteria ? this.withCriteria(shown, policy) : shown;
+    const withDisplay = policy ? `${cfg.systemPrompt}\n\n${displayInstructions(policy)}` : cfg.systemPrompt;
+    this.systemPrompt = cfg.criteria ? `${withDisplay}\n\n${CRITERIA_INSTRUCTIONS}` : withDisplay;
     // Estimate the tool-schema block once: the JSON the gateway sends as `tools`, which the
     // transcript-only char/4 estimate never sees (easily 5-15k tokens). ~1200 tokens fixed
     // request overhead on top.
@@ -773,7 +797,7 @@ export class AgentSession {
   private drawable(display: DisplayEnvelope[] | undefined, app?: McpAppResult, toolUseId?: string): DisplayEnvelope[] | undefined {
     const policy = this.displayPolicy;
     if (!policy) return undefined;
-    const kept = (display ?? []).filter((e) => e.level === "text" || (e.level === "app" ? policy.apps !== undefined : policy.kinds.has(e.kind)));
+    const kept = (display ?? []).filter((e) => e.level === "text" || (e.level === "app" ? policy.apps !== undefined : e.kind === "criteria" ? policy.criteria : policy.kinds.has(e.kind)));
     // W3-A: an author widget, for a client that draws apps: sent whole where the policy allows it, else withheld.
     const widget = app && policy.apps && toolUseId ? sendableApp(widgetEnvelope(app, toolUseId, policy.apps)) : undefined;
     if (widget) {
@@ -798,6 +822,39 @@ export class AgentSession {
     });
     this.showTool = show;
     return cfg.tools.withTools([show]);
+  }
+
+  /** 0.37.0: the Criteria tool on a view of `tools`. Its history is the session's record as it stands at each call. */
+  private withCriteria(tools: ToolRegistry, policy: DisplayPolicy | null): ToolRegistry {
+    const { cfg } = this;
+    const log = cfg.logger ?? silentLogger;
+    const criteria = createCriteriaTool({
+      entries: async () => effectiveEntries(await this.store.conversation.read(cfg.sessionId)),
+      policy,
+      record: (counts) => this.store.registry.patchSession(cfg.sessionId, { criteria: counts }),
+      logger: log,
+      metrics: cfg.metrics ?? noopMetrics,
+    });
+    this.criteriaTool = criteria;
+    return tools.withTools([criteria as Tool<unknown>]);
+  }
+
+  /** 0.37.0: the person's criteria and waivers for this turn's `user` entry: waivers that name a criterion of the
+   *  session (as it stands with this turn's own list), and the session's counts after them, to write on its record. */
+  private async turnCriteria(input: TurnInput): Promise<{ fields: Pick<UserEvent, "criteria" | "waived">; counts: CriteriaCounts } | null> {
+    if (input.criteria === undefined && !input.waive?.length) return null;
+    const before = effectiveEntries(await this.store.conversation.read(this.cfg.sessionId)).map((e) => e.payload);
+    const set = input.criteria !== undefined ? { type: "user", criteria: input.criteria } : null;
+    const known = new Set((foldCriteria(set ? [...before, set] : before)?.items ?? []).map((i) => i.id));
+    const waived = (input.waive ?? []).filter((w) => known.has(w.id));
+    const dropped = (input.waive?.length ?? 0) - waived.length;
+    if (dropped) (this.cfg.metrics ?? noopMetrics).increment("criteria.waiver_dropped", dropped);
+    const fields: Pick<UserEvent, "criteria" | "waived"> = { ...(input.criteria !== undefined ? { criteria: input.criteria } : {}), ...(waived.length ? { waived } : {}) };
+    if (!Object.keys(fields).length) return null;
+    const after = foldCriteria([...before, { type: "user", ...fields, ts: now() }]);
+    if (waived.length) (this.cfg.metrics ?? noopMetrics).increment("criteria.status", waived.length, { status: "waived", by: "person" });
+    // cleared: zero counts, which a listing leaves out (a record merges its patches, so absent would keep the old ones)
+    return { fields, counts: after ? criteriaCounts(after) : NO_CRITERIA };
   }
 
   private async init(): Promise<void> {
@@ -981,12 +1038,14 @@ export class AgentSession {
     const userContent = input.blocks?.length
       ? [...input.blocks, { type: "text" as const, text: promptText }]
       : promptText;
+    const criteria = await this.turnCriteria(input);
     const userEvt: UserEvent = {
       type: "user",
       message: { role: "user", content: userContent },
       author,
       ts: now(),
       ...(input.requestId ? { requestId: input.requestId } : {}),
+      ...(criteria?.fields ?? {}),
     };
     let userUuid: string;
     try {
@@ -1000,6 +1059,10 @@ export class AgentSession {
     }
     parent = userUuid;
     yield { ...userEvt, uuid: parent };
+    // the record counts what the person set or waived; a failure costs the inbox row its count, never the turn
+    if (criteria) {
+      await this.store.registry.patchSession(cfg.sessionId, { criteria: criteria.counts }).catch((e: unknown) => (cfg.logger ?? silentLogger).warn("criteria counts not written to the session record", { sessionId: cfg.sessionId, error: e instanceof Error ? e.name : typeof e }));
+    }
 
     yield* this.turn({ author, task: input.text ?? "", parent, runId, ref: userUuid, unsubscribe });
   }
@@ -2405,6 +2468,7 @@ export class AgentSession {
     let sandboxRefusal: SandboxRefusal | undefined;
     let display: DisplayEnvelope[] | undefined;
     let displayText: string | undefined;
+    let criteria: ToolResultEvent["criteria"];
     if (decision.behavior === "deny") {
       raw = `Permission denied: ${decision.reason ?? "not allowed"}`;
       isError = true;
@@ -2438,6 +2502,7 @@ export class AgentSession {
       sandboxRefusal = res.meta?.sandboxRefusal;
       display = this.drawable(res.meta?.display, res.meta?.mcpApp, tu.id);
       displayText = res.meta?.displayText;
+      criteria = res.meta?.criteria;
       // An ALLOWED call is observed only now: a tool's own boundary (roots) can still refuse it,
       // and the trace must record the effective outcome, not the cascade's permission.
       this.observed(
@@ -2476,7 +2541,7 @@ export class AgentSession {
     const result = make(shown, isError, blocks, diff, decision, refusal, sandboxRefusal, display);
     // W2-K: made from the memory tool's own answer (`raw`, before any hook note), never from the model's text.
     const memory = tool?.memory && decision.behavior !== "deny" && typeof raw === "string" ? memoryTrace(tu.name, input, raw, isError) : undefined;
-    return { ...result, ...(answered ? { answered } : {}), ...(memory ? { memory } : {}) };
+    return { ...result, ...(answered ? { answered } : {}), ...(memory ? { memory } : {}), ...(criteria ? { criteria } : {}) };
   }
 
   /** D-48: the person's answer to this exact call stands in for its ask, never for a policy denial: a rule that denies
@@ -2520,6 +2585,7 @@ export class AgentSession {
       let shown: ToolAskDetail | undefined;
       let pending: Promise<ToolAskDetail> | undefined;
       const pull = base && refine ? (): Promise<ToolAskDetail> => (pending ??= refine(base).catch(() => base).then((d) => (shown = d))) : undefined;
+      const criterion = await this.criteriaTool?.serving().catch(() => undefined);
       const answered = await this.cfg.onAsk(req, {
         reason: d.reason,
         safetyReason: d.safetyReason,
@@ -2532,6 +2598,7 @@ export class AgentSession {
         ...(req.alwaysAsk ? { alwaysAsk: req.alwaysAsk } : {}),
         ...(base ? { askDetail: base } : {}),
         ...(pull ? { resolveAskDetail: pull } : {}),
+        ...(criterion ? { criterion } : {}),
       });
       if (answered) {
         const record = answeredRecord(answered, d.why);
