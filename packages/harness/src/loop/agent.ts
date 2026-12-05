@@ -221,6 +221,10 @@ export interface AgentConfig {
    *  (SIGTERM) never resolves it, so the turn halts at a step boundary with nothing more written: the step in flight
    *  finishes and its result is appended, and the turn stays open for the next engine. */
   stepGate?: (next: "model" | "tool" | "hook" | "finish") => Promise<void>;
+  /** Protocol 0.37.0 (briefs.ts): asked before each model call, after the step gate. A reason ends the turn there,
+   *  before the call, as `budget_paused` with that reason and the turn's work kept; null lets the call go. A throw is
+   *  the turn's error. The host keeps the budget; the loop only stops where it says. */
+  budgetGate?: () => Promise<{ reason: string } | null>;
   /**
    * Completion self-check: nudge once to verify-or-admit when a run made >= selfCheckMinEdits
    * successful edits but never ran a test/build/typecheck. Default on (undefined => on); set
@@ -1224,6 +1228,17 @@ export class AgentSession {
       // no model call, nothing compacted or nudged before it.
       const answered = pendingAnswer;
       pendingAnswer = undefined;
+      if (!answered && cfg.budgetGate) {
+        const pause = await cfg.budgetGate();
+        if (pause) {
+          log.info("run paused at its budget", { turns });
+          metrics.increment("agent.budget_paused", 1, { model: activeModel });
+          // Telemetry's frozen outcome set has no budget pause: a limit reached is a step budget, as max_turns is.
+          outcome = "max_turns";
+          parent = yield* this.finish("budget_paused", turns, totalUsage, parent, undefined, undefined, undefined, pause.reason);
+          break;
+        }
+      }
       // Auto-compaction: summarize older turns before they overflow the window.
       if (!answered && cfg.contextWindow && cfg.compaction?.enabled !== false) {
         const preCompactCount = messages.length;
@@ -2630,13 +2645,14 @@ export class AgentSession {
   /** End the run: the result is persisted at the conversation head (a replay then carries run
    *  boundaries and usage), the session's head moves to it, and it is yielded with its uuid. */
   private async *finish(
-    subtype: "success" | "error" | "max_turns" | "cancelled" | "needs_approval",
+    subtype: "success" | "error" | "max_turns" | "cancelled" | "needs_approval" | "budget_paused",
     numTurns: number,
     usage: Usage,
     parent: string | null,
     pendingApproval?: PendingApprovalRecord,
     refusal?: ModelRefusal,
     sandboxRefusal?: SandboxRefusal,
+    reason?: string,
   ): AsyncGenerator<EngineEvent, string | null, void> {
     const base = this.result(subtype, numTurns, usage, pendingApproval);
     if (base.type !== "result") return parent;
@@ -2646,7 +2662,9 @@ export class AgentSession {
       ? { ...withDisplay, reason: refusal.message, refusal }
       : sandboxRefusal
         ? { ...withDisplay, reason: sandboxRefusal.message, sandboxRefusal }
-        : withDisplay;
+        : reason
+          ? { ...withDisplay, reason }
+          : withDisplay;
     const entry = await this.store.conversation.append(this.cfg.sessionId, ev, parent);
     await this.store.registry.patchSession(this.cfg.sessionId, { head: entry.uuid }).catch(() => undefined);
     yield { ...ev, uuid: entry.uuid };
@@ -2654,14 +2672,14 @@ export class AgentSession {
   }
 
   private result(
-    subtype: "success" | "error" | "max_turns" | "cancelled" | "needs_approval",
+    subtype: "success" | "error" | "max_turns" | "cancelled" | "needs_approval" | "budget_paused",
     numTurns: number,
     usage: Usage,
     pendingApproval?: PendingApprovalRecord,
   ): EngineEvent {
     void this.event("run.end", { subtype, turns: numTurns, usage, ...(pendingApproval ? { pending: pendingApproval.reason } : {}) });
     if (subtype !== "success" && this.cfg.hooks?.has("Notification")) {
-      const kind = subtype === "needs_approval" ? "needs_approval" : subtype === "max_turns" ? "max_turns" : subtype === "cancelled" ? "cancelled" : "error";
+      const kind = subtype === "needs_approval" ? "needs_approval" : subtype === "max_turns" || subtype === "budget_paused" ? "max_turns" : subtype === "cancelled" ? "cancelled" : "error";
       const message = pendingApproval ? `${pendingApproval.reason}: ${pendingApproval.args ? `${pendingApproval.toolName} ${pendingApproval.args}` : pendingApproval.command}` : `run ended: ${subtype}`;
       void this.cfg.hooks.run({ event: "Notification", kind, message }, this.hookCtx()).catch(() => undefined);
     }
