@@ -280,3 +280,31 @@ describe("hop.yaml ui.personalise (W3-C): what a person may change on the home",
     expect(refusal()).toContain("not a home block");
   });
 });
+
+describe("hop.yaml ui.criteria (0.37.0): default acceptance criteria per kind of task", () => {
+  const CRIT = `ui:
+  starters: [Fix a failing test]
+  criteria:
+    - task: Fix a failing test
+      items:
+        - { id: green, text: "The suite passes three times in a row" }
+        - { id: cause, text: "The cause is named in one sentence" }
+`;
+
+  test("loaded and carried by describe_hop as declared; absent stays absent", () => {
+    writeHop(CRIT);
+    expect(load().ui?.criteria).toEqual([{ task: "Fix a failing test", items: [{ id: "green", text: "The suite passes three times in a row" }, { id: "cause", text: "The cause is named in one sentence" }] }]);
+    expect(describeProfile(load()).ui?.criteria?.[0]?.items.map((i) => i.id)).toEqual(["green", "cause"]);
+    writeHop("ui:\n  starters: [Hi]\n");
+    expect(describeProfile(load()).ui && "criteria" in describeProfile(load()).ui!).toBe(false);
+  });
+
+  test("refused as run.criteria are: an empty list, a duplicate id, a task listed twice", () => {
+    writeHop("ui:\n  criteria:\n    - { task: Fix, items: [] }\n");
+    expect(refusal()).toContain("at least one criterion");
+    writeHop("ui:\n  criteria:\n    - { task: Fix, items: [{ id: a, text: A }, { id: a, text: B }] }\n");
+    expect(refusal()).toContain("criteria id a is used twice");
+    writeHop("ui:\n  criteria:\n    - { task: Fix, items: [{ id: a, text: A }] }\n    - { task: Fix, items: [{ id: b, text: B }] }\n");
+    expect(refusal()).toContain("a criteria task is listed twice");
+  });
+});

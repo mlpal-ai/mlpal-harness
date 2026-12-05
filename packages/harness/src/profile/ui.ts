@@ -1,6 +1,6 @@
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { BLOCK_ID, CONTROL, HOME_BLOCK_KINDS, HOME_LIMITS, APP_LIMITS, CSP_ORIGIN, HOP_UI_APPS, HOP_UI_DETAILS, PERSONALISE_ALLOW, type HomeBlockKind, type HomePersonalise, type HopUiApps, type HopUiDetail, type HopUiView } from "@mlpal/harness-protocol";
+import { BLOCK_ID, CONTROL, CRITERIA_LIMITS, parseRunCriteria, type CriterionInput, type HopCriteriaTask, HOME_BLOCK_KINDS, HOME_LIMITS, APP_LIMITS, CSP_ORIGIN, HOP_UI_APPS, HOP_UI_DETAILS, PERSONALISE_ALLOW, type HomeBlockKind, type HomePersonalise, type HopUiApps, type HopUiDetail, type HopUiView } from "@mlpal/harness-protocol";
 import { z } from "zod";
 
 /**
@@ -69,6 +69,15 @@ const personaliseSchema = z.unknown().transform((v, ctx): false | z.infer<typeof
   return z.NEVER;
 });
 
+/** 0.37.0: default acceptance criteria for a kind of task: the same rules as `run.criteria`, at least one. */
+const criteriaItems = z.unknown().transform((v, ctx): CriterionInput[] => {
+  const r = parseRunCriteria(v);
+  if (!r.ok) ctx.addIssue({ code: z.ZodIssueCode.custom, message: r.error });
+  else if (!r.value.length) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "a kind of task lists at least one criterion" });
+  return r.ok ? r.value : z.NEVER;
+});
+const criteriaTaskSchema = z.object({ task: plain(CRITERIA_LIMITS.taskChars, "a criteria task"), items: criteriaItems }).strict();
+
 export const uiSchema = z
   .object({
     starters: z
@@ -98,6 +107,12 @@ export const uiSchema = z
         z.string().min(1).max(128),
         z.array(z.string().max(APP_LIMITS.domainChars).regex(CSP_ORIGIN, "a widget domain is https:// or wss:// and a lowercase host, an optional *. and port")).max(APP_LIMITS.domains),
       )
+      .optional(),
+    /** 0.37.0: default acceptance criteria per kind of task, offered to a person starting a run. */
+    criteria: z
+      .array(criteriaTaskSchema)
+      .max(CRITERIA_LIMITS.tasks, `at most ${CRITERIA_LIMITS.tasks} kinds of task`)
+      .refine((l) => new Set(l.map((t) => t.task)).size === l.length, "a criteria task is listed twice")
       .optional(),
   })
   .strict()
@@ -143,6 +158,7 @@ export interface HopUi {
   personalise?: HomePersonalise;
   apps?: HopUiApps;
   widgetDomains?: Record<string, string[]>;
+  criteria?: HopCriteriaTask[];
 }
 
 /** Whether `abs` is strictly inside `root`, by its text and after links (a path that does not resolve: by its text). */
@@ -213,6 +229,7 @@ export function resolveUi(value: string | UiSection, dir: string, confine: (abs:
     ...(personalise !== undefined ? { personalise } : {}),
     ...(section.apps ? { apps: section.apps } : {}),
     ...(section.widget_domains ? { widgetDomains: section.widget_domains } : {}),
+    ...(section.criteria?.length ? { criteria: section.criteria.map((t) => ({ task: t.task.trim(), items: t.items })) } : {}),
   };
 }
 
@@ -238,5 +255,6 @@ export function describeUi(ui: HopUi): HopUiView {
     ...(ui.personalise !== undefined ? { personalise: ui.personalise === false ? false : { allow: [...ui.personalise.allow], lock: [...ui.personalise.lock] } } : {}),
     ...(ui.apps ? { apps: ui.apps } : {}),
     ...(ui.widgetDomains ? { widget_domains: ui.widgetDomains } : {}),
+    ...(ui.criteria ? { criteria: ui.criteria.map((t) => ({ task: t.task, items: t.items.map((i) => ({ ...i })) })) } : {}),
   };
 }

@@ -4,6 +4,7 @@ import { audioSpecSchema, fileSpecSchema, imageSetSpecSchema, imageSpecSchema, v
 import type { GraphSpec, HypothesesSpec, LogSpec, MatrixSpec, SankeySpec, ScenariosSpec, TreeSpec, WafermapSpec } from "./more-blocks.js";
 import type { WhatifSpec } from "./whatif.js";
 import type { AppDisplay } from "./app.js";
+import type { CriteriaSpec } from "../criteria.js";
 import { plainText as plain } from "./fields.js";
 import { BLOCK_ID, DISPLAY_CATALOG, DISPLAY_LIMITS, type DisplayKind } from "./catalog.js";
 import { replacesSchema } from "./replace.js";
@@ -143,6 +144,11 @@ export const graphDisplaySchema = block("graph", later<GraphSpec>());
 export const scenariosDisplaySchema = block("scenarios", later<ScenariosSpec>());
 export const wafermapDisplaySchema = block("wafermap", later<WafermapSpec>());
 export const whatifDisplaySchema = block("whatif", later<WhatifSpec>());
+/** 0.37.0 (criteria.ts): the session's acceptance criteria, written by the engine's Criteria tool (`source.by` engine),
+ *  never by Show. Its spec is checked by `readCriteriaSpec`, which needs no validator bundle. */
+export const criteriaDisplaySchema = z
+  .object({ ...common, level: z.literal("block"), kind: z.literal("criteria"), catalog: z.literal(DISPLAY_CATALOG), spec: later<CriteriaSpec>(), status: z.literal("ok") })
+  .strict();
 /** Media blocks (DISPLAY-PROTOCOL-v0.1-media): a file by its workspace path, never its bytes. */
 export const imageDisplaySchema = block("image", imageSpecSchema);
 export const imageSetDisplaySchema = block("image_set", imageSetSpecSchema);
@@ -167,6 +173,7 @@ export const displayEnvelopeSchema = z.union([
   scenariosDisplaySchema,
   wafermapDisplaySchema,
   whatifDisplaySchema,
+  criteriaDisplaySchema,
   imageDisplaySchema,
   imageSetDisplaySchema,
   audioDisplaySchema,
@@ -186,6 +193,7 @@ export type GraphDisplay = z.infer<typeof graphDisplaySchema>;
 export type ScenariosDisplay = z.infer<typeof scenariosDisplaySchema>;
 export type WafermapDisplay = z.infer<typeof wafermapDisplaySchema>;
 export type WhatifDisplay = z.infer<typeof whatifDisplaySchema>;
+export type CriteriaDisplay = z.infer<typeof criteriaDisplaySchema>;
 export type MoreBlockDisplay = MatrixDisplay | LogDisplay | HypothesesDisplay | TreeDisplay | SankeyDisplay | GraphDisplay | ScenariosDisplay | WafermapDisplay | WhatifDisplay;
 export type BlockDisplay = ChartDisplay | KpisDisplay | GridDisplay | MoreBlockDisplay;
 export type ImageDisplay = z.infer<typeof imageDisplaySchema>;
@@ -195,4 +203,4 @@ export type VideoDisplay = z.infer<typeof videoDisplaySchema>;
 export type FileDisplay = z.infer<typeof fileDisplaySchema>;
 export type MediaDisplay = ImageDisplay | ImageSetDisplay | AudioDisplay | VideoDisplay | FileDisplay;
 /** An app (app.ts) travels beside these, parsed by its own schema: `displayEnvelopeSchema` sets it aside. */
-export type DisplayEnvelope = TextDisplay | BlockDisplay | MediaDisplay | AppDisplay;
+export type DisplayEnvelope = TextDisplay | BlockDisplay | MediaDisplay | AppDisplay | CriteriaDisplay;

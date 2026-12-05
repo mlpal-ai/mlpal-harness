@@ -17,3 +17,4 @@ export * from "./session-search.js";
 export * from "./voice-input.js";
 export * from "./ui-state.js";
 export * from "./apps.js";
+export * from "./criteria.js";

@@ -1,6 +1,7 @@
 import type { ContentBlock, ConversationEntry, Message, ToolResultBlock } from "@mlpal/harness-protocol";
 import { summaryHeader } from "../context/compaction";
 import type { Store } from "../store/types";
+import { criteriaContext } from "../criteria";
 
 /**
  * Reconstruct the Anthropic `messages` array from the persisted conversation DAG.
@@ -61,16 +62,19 @@ export async function loadMessages(store: Store, sessionId: string): Promise<Mes
 
   for (const { payload } of entries.slice(start)) {
     if (payload.type === "user") {
+      // 0.37.0: the criteria the person set or waived on this turn, after their words
+      const criteria = criteriaContext(payload.criteria, payload.waived);
+      const own = payload.message.content;
+      const content: string | ContentBlock[] = criteria === null ? own : [...(typeof own === "string" ? [{ type: "text" as const, text: own }] : own), { type: "text" as const, text: criteria }];
       // A steer/note persisted right after tool results (mid-loop steering, see agent.ts) folds
       // into the same user turn — two consecutive user messages would break role alternation, and
       // the live loop appended it to that turn too, so replay must reproduce the single turn.
       if (pending.length) {
-        const c = payload.message.content;
-        const blocks: ContentBlock[] = typeof c === "string" ? [{ type: "text", text: c }] : c;
+        const blocks: ContentBlock[] = typeof content === "string" ? [{ type: "text", text: content }] : content;
         messages.push({ role: "user", content: [...(pending as ContentBlock[]), ...blocks] });
         pending = [];
       } else {
-        messages.push({ role: "user", content: payload.message.content });
+        messages.push({ role: "user", content });
       }
     } else if (payload.type === "assistant") {
       flush();

@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+### Protocol 0.37.0: acceptance criteria and their evidence (additive, 2026-12-05)
+
+Item 10c of the UI roadmap (evidence tied to acceptance criteria), on 0.36.0 (next/harness-2026-12-05d):
+
+- `ServerCapability` gains `criteria`. New module `criteria.ts` (light, no zod): `CriterionInput`, `CriterionWaiver`,
+  `CriterionState` (`open` | `met` | `not_met` | `waived`, evidence, note, by, at), `CriterionEvidence` (a ref to a tool
+  call, a block or a file, the note ref's shape, `verified` the engine's), `CriteriaSpec`, `CriteriaCounts`,
+  `CriterionServed`, `CRITERIA_LIMITS` (12 criteria of at most 200 characters, 8 pieces of evidence), and
+  `parseRunCriteria`, `parseCriteriaWaivers`, `readCriteriaSpec`, `foldCriteria`, `criteriaCounts`, `criteriaFallback`.
+- `run.criteria` (what "done" means from this turn on; empty clears) and `run.waive` (only a person waives), both
+  recorded on the turn's `user` entry (`UserEvent.criteria`, `UserEvent.waived`); an invalid list is refused
+  `criteria_invalid` (`CriteriaRefusal`, also in `ErrorCode`).
+- `ToolResultEvent.criteria`: the state after a `Criteria` call, render-only, kept whatever the client draws.
+- Display kind `criteria` (`HOST_BLOCK_KINDS`, host-owned: Show refuses it), `criteriaDisplaySchema` in the envelope
+  union; drawn only for a client that names it in `run.display.kinds`, its text fallback for any other display client.
+  `inertFallbackText` is exported from the validate entry.
+- `permission_request.criterion`: the criterion the agent said it works toward when it made the call.
+- `SessionSummary.criteria`: counts for a session's row ("1 not met"). `HopUiView.criteria` (`HopCriteriaTask`):
+  a HOP's default criteria per kind of task, from hop.yaml `ui.criteria`.
+- Engine: the `Criteria` tool (`AgentConfig.criteria`: offered only on a session with criteria) refuses `met` without
+  evidence it finds in the session, `not_met` without a note, any waiver, and a change to a waived criterion; the loop
+  puts a turn's criteria and waivers in the model's context, writes counts on the session record (`SessionRecord.criteria`)
+  and names the criterion an ask serves (`AskContext.criterion`).
+- `ServerCapability` gains `project_allow` ("Always allow in this project", approval.ts, separate types):
+  `ProjectAllowScope` ("project", joined to `AnswerScope`), `ProjectAllowOffer` on `permission_request.projectAllow`
+  (the narrow rule the answer writes and its file), offered only on a mode's ask on a workspace's own serve; the rule is
+  then a standing allow (0.36.0) and the answer is recorded with `scope` "project".
+- Consumers (yodex serve, the web UI) pin 0.37.0; an older client ignores each one.
+
 ### Protocol 0.36.0: standing allows (additive, 2026-12-05)
 
 Item 10 of the UI roadmap (approvals with policy), on 0.35.0 (next/harness-2026-12-05b):

@@ -9,6 +9,10 @@ import {
   type AskCause,
   type StandingAllow,
   type StandingAllowRefusal,
+  type CriteriaRefusal,
+  type ProjectAllowOffer,
+  type AskAnswered,
+  type CriteriaSpec,
   attachmentPath,
   toolResultBlocksSchema,
   uploadSourceSchema,
@@ -620,11 +624,6 @@ describe("0.22.5 (SessionStoreGrant: the session store credential on the message
 });
 
 describe("0.36.0 (standing allows: list and revoke what a person allowed; additive)", () => {
-  test("version", () => {
-    expect(HARNESS_PROTOCOL_VERSION).toBe("0.36.0");
-    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.36.0");
-  });
-
   test("a serve may list a person's standing allows and take one back; each kind survives the wire", () => {
     const capability: ServerCapability = "standing_allows";
     const list = { type: "list_allows", requestId: "r1" } satisfies ClientMessage;
@@ -643,5 +642,38 @@ describe("0.36.0 (standing allows: list and revoke what a person allowed; additi
     expect(back.answer).toEqual(answer);
     expect(back.revokeRule).toEqual(revokeRule);
     expect([capability, code, hopRule.kind, (back.refused as { code?: string }).code]).toEqual(["standing_allows", "allow_unavailable", "hop", "allow_not_found"]);
+  });
+});
+
+describe("0.37.0 (acceptance criteria: run.criteria, run.waive, the criteria kind; additive)", () => {
+  test("version", () => {
+    expect(HARNESS_PROTOCOL_VERSION).toBe("0.37.0");
+    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.37.0");
+  });
+
+  test("a run carries criteria and waivers; an ask names the criterion it serves; a row counts them; each survives the wire", () => {
+    const capability: ServerCapability = "criteria";
+    const run = { type: "run", requestId: "r1", prompt: "Fix the flaky test", criteria: [{ id: "green", text: "The suite passes three times in a row" }], waive: [{ id: "docs", note: "Not this time" }] } satisfies ClientMessage;
+    const ask: ServerMessage = { type: "permission_request", id: "a1", sessionId: "s1", toolName: "Bash", input: { command: "bun test" }, criterion: { id: "green", text: "The suite passes three times in a row" } };
+    const spec: CriteriaSpec = { items: [{ id: "green", text: "The suite passes three times in a row", status: "met", by: "agent", evidence: [{ text: "3 runs, 0 failures", ref: { tool_use_id: "toolu_1" }, verified: true }] }] };
+    const row: Pick<SessionSummary, "criteria"> = { criteria: { total: 3, met: 1, not_met: 1, waived: 0 } };
+    const refused: ServerMessage = { type: "error", requestId: "r1", code: "criteria_invalid", message: "at most 12 criteria" };
+    const code: CriteriaRefusal = "criteria_invalid";
+    const back = JSON.parse(JSON.stringify({ run, ask, spec, row, refused })) as Record<string, unknown>;
+    expect(back).toEqual({ run, ask, spec, row, refused });
+    expect([capability, code]).toEqual(["criteria", "criteria_invalid"]);
+  });
+});
+
+describe("0.37.0 (project_allow: \"Always allow in this project\"; additive)", () => {
+  test("an ask may offer a project allow with the rule it writes; the answer and its record name the scope; each survives the wire", () => {
+    const capability: ServerCapability = "project_allow";
+    const offer: ProjectAllowOffer = { rule: "Bash(bun test *)", file: ".yodex/settings.json" };
+    const ask: ServerMessage = { type: "permission_request", id: "a1", sessionId: "s1", toolName: "Bash", input: { command: "bun test src" }, offers: ["once", "session", "project"], projectAllow: offer, grantCovers: "bun commands" };
+    const answer = { type: "permission_response", id: "a1", decision: "allow", scope: "project" } satisfies ClientMessage;
+    const record: AskAnswered = { decision: "allow", by: "person", scope: "project", covers: "Bash(bun test *)", at: "2026-12-05T10:00:00.000Z" };
+    const back = JSON.parse(JSON.stringify({ ask, answer, record })) as Record<string, unknown>;
+    expect(back).toEqual({ ask, answer, record });
+    expect(capability).toBe("project_allow");
   });
 });

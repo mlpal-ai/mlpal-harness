@@ -40,8 +40,9 @@ export interface AskWhy {
   detail?: string;
 }
 
-/** How far an allow reaches: this call, or this kind of call for the rest of the session (a host-held grant). */
-export type AnswerScope = "once" | "session";
+/** How far an allow reaches: this call, or this kind of call for the rest of the session (a host-held grant), or
+ *  (0.37.0, `ProjectAllowScope`) this narrow kind of call in this project from now on. */
+export type AnswerScope = "once" | "session" | ProjectAllowScope;
 
 /** Who settled an ask, as recorded on the call's `tool_result.answered`: the person, or a session grant they gave. */
 export type AnsweredBy = "person" | "session_grant";
@@ -96,3 +97,22 @@ export type StandingAllowRef = { kind: "session"; sessionId: string; key: string
 /** 0.36.0: why `revoke_allow` was refused (`error.code`). `allow_not_found`: nothing standing matches it (already
  *  revoked, or the session's engine has stopped); `allow_unavailable`: the settings file could not be read or written. */
 export type StandingAllowRefusal = "allow_not_found" | "allow_unavailable";
+
+/**
+ * 0.37.0 (capability "project_allow"): "Always allow in this project". The serve offers it on an ask only the mode
+ * raised (`AskWhy.cause` "mode"), on its own workspace, for a call it can name with one narrow literal-prefix rule
+ * (`Bash(git status *)`, `Edit(src/app.ts)`) that admits the call and names no destructive command; never for a safety
+ * edge, an unchecked rule, a call that could reach credentials, a paid call, or on a hosted page. Answered
+ * `permission_response.scope` "project", the serve appends `rule` to the workspace's settings file, where it is a
+ * standing allow (`StandingAllow` kind "rule", taken back with `revoke_allow`); the answer is recorded with `scope`
+ * "project" and `covers` the rule. A client shows it only where its person asked for developer detail.
+ */
+export type ProjectAllowScope = "project";
+
+/** 0.37.0: what "Always allow in this project" would write, on the ask that offers it (`offers` has "project"). */
+export interface ProjectAllowOffer {
+  /** The allow rule as it will be written. */
+  rule: string;
+  /** The settings file it goes in, relative to the workspace root (`.yodex/settings.json`). */
+  file: string;
+}

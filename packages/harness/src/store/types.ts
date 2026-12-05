@@ -1,4 +1,4 @@
-import type { ConversationEntry, PeerMessage, SandboxRecord, SDKMessage } from "@mlpal/harness-protocol";
+import type { ConversationEntry, CriteriaCounts, PeerMessage, SandboxRecord, SDKMessage } from "@mlpal/harness-protocol";
 
 /**
  * The unified store: one root, bifurcated by concern. Conversation is the model's
@@ -56,6 +56,9 @@ export interface SessionRecord {
   /** Protocol 0.26.5: the session runs with memory off (no memory read, offered or written). Written once, at creation,
    *  and inherited by its sub-agents; absent = memory on. */
   memory?: "incognito";
+  /** Protocol 0.37.0: the session's acceptance criteria as counts, written when the person sets or waives them and when
+   *  the agent reports (the Criteria tool); all zero once cleared. Absent = never had any. */
+  criteria?: CriteriaCounts;
 }
 
 export interface AgentRecord {

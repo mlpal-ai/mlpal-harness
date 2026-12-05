@@ -7,7 +7,7 @@ export { blockRows, validateBlock } from "./blocks.js";
 export { moreBlockCost } from "./more-checks.js";
 // what a client runs to draw a what-if, beside its check: one copy of the model for the page that already has this
 export { compileWhatif, defaultSetting, formatInput, formatWhatif, lookOf, optionSetting, recommendedOption, runWhatif, sameSetting, stepDigits } from "./whatif.js";
-export { fallbackInputSchema, type FallbackInput } from "./fallback.js";
+export { fallbackInputSchema, inertFallbackText, type FallbackInput } from "./fallback.js";
 export * from "./show.js";
 export { chartCost, type ChartCostCheck } from "./cost.js";
 export { checkMediaSpec, mediaByteCap, humanBytes, imageInfo, MEDIA_EXTENSION, mediaFallback, mediaFallbackLines, mediaPaths, sniffMedia, type MediaCheckOptions, type MediaFacts, type MediaFactsMap, type MediaProbeFault, type MediaProbeResult } from "./media.js";
