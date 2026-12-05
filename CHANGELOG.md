@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-### Protocol 0.37.0: acceptance criteria and their evidence (additive, 2026-12-05)
+### Protocol 0.37.0: acceptance criteria, briefs with budgets, "Since you left", the apps origin (additive, 2026-12-05)
 
-Item 10c of the UI roadmap (evidence tied to acceptance criteria), on 0.36.0 (next/harness-2026-12-05d):
+Items 10c (evidence tied to acceptance criteria) and 9 (mission control) of the UI roadmap, and model-written apps on
+an origin of their own, on 0.36.0 (next/harness-2026-12-05d):
 
 - `ServerCapability` gains `criteria`. New module `criteria.ts` (light, no zod): `CriterionInput`, `CriterionWaiver`,
   `CriterionState` (`open` | `met` | `not_met` | `waived`, evidence, note, by, at), `CriterionEvidence` (a ref to a tool
@@ -29,6 +30,28 @@ Item 10c of the UI roadmap (evidence tied to acceptance criteria), on 0.36.0 (ne
   `ProjectAllowScope` ("project", joined to `AnswerScope`), `ProjectAllowOffer` on `permission_request.projectAllow`
   (the narrow rule the answer writes and its file), offered only on a mode's ask on a workspace's own serve; the rule is
   then a standing allow (0.36.0) and the answer is recorded with `scope` "project".
+- Briefs with budgets (W5-M, item 9, additive in `briefs.ts`): `ServerCapability` gains `briefs`. `run.brief`
+  (`RunBrief`: a goal and at least one of `BriefLimits` `computeUnits`, `minutes`, `turns`, within `BRIEF_MAX`;
+  `spendShownAs`) replaces the session's brief and counts from zero; one not well formed is refused `brief_invalid`.
+  The engine checks before every model call (`AgentConfig.budgetGate`): at `BUDGET_NEAR` (0.8) of a limit the budget is
+  `near`; at a whole limit the run ends with the new result subtype `budget_paused` (`reason` names the limits
+  reached), its work kept. The person answers `budget_response` (`continue`, raising each reached limit by the `offer`
+  or by `add`, or `stop`); one for a session whose budget is not paused is refused `budget_not_paused`. The serve sends
+  a `budget` frame (`BudgetView`: limits, spent, used, state `within` | `near` | `paused` | `stopped`, reached, offer)
+  whenever the budget changes; `SessionSummary.budget` and `session_history`'s newest page carry it. Helpers:
+  `briefFaults`, `limitFaults`, `budgetUse`, `reachedLimits`, `budgetFraction`, `budgetState`, `budgetOffer`,
+  `limitWords`, `offerWords`, `budgetReason`.
+- "Since you left" (W5-M, additive in `catch-up.ts`): `ServerCapability` gains `catch_up`. The `catch_up` request
+  (`since`: the person's last look) is answered by a `catch_up` frame carrying a `CatchUp` (`happened`, `waiting`,
+  `cost`, their joined `text` via `catchUpText`, `source` `model` | `events`), or null when nothing is new; a `since`
+  that is not an ISO 8601 instant is refused `catch_up_invalid`. The serve writes it on the cheapest model it has and
+  falls back to a text built from the entries alone.
+- Model-written apps on hosted pages and an apps origin of their own (W5-A, additive in `display/app-origin.ts`):
+  `decideApp` decides a hosted page as a person's own workspace (the HOP's `ui.apps` alone); `hosted_model_off` stays in
+  `APP_POLICY_REASONS` so older envelopes read. `appFrameCsp` and `appFrameHeaders` take an optional embedder
+  (`frame-ancestors`, re-checked against `PAGE_ORIGIN`; anything else embeds nowhere). New: `APP_ORIGIN_TEMPLATE`,
+  `APP_ORIGIN_LABEL`, `APP_ORIGIN_PARENT_PARAM`, `appOriginOf`, `appOriginFrameUrl`, `appOriginFrameHtml` (a loader
+  that takes its one message only from the page's origin) and `appOriginFrameHeaders`.
 - Consumers (yodex serve, the web UI) pin 0.37.0; an older client ignores each one.
 
 ### Protocol 0.36.0: standing allows (additive, 2026-12-05)
