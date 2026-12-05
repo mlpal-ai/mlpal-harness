@@ -114,5 +114,6 @@ export const APP_INSTRUCTIONS = [
   "When no block fits and the person would use a small interactive page (a simulator, a calculator, a form to try settings), Show kind \"app\": spec {html, height?}, a self-contained HTML page with inline script and style.",
   `It runs in a sealed frame: no network at all (no fetch, no external script, style, font or image; images only as data: URIs), no storage, no tools; at most ${APP_LIMITS.modelHtmlBytes / 1024} KiB. Put the data it needs in the page.`,
   "The page may post JSON-RPC 2.0 to window.parent: {\"jsonrpc\":\"2.0\",\"method\":\"ui/notifications/size-changed\",\"params\":{\"height\":<px>}} to resize (the host also measures it), and a request {\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ui/message\",\"params\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"...\"}]}} to put a message in the person's message box for them to send.",
+  "Build the page with the DOM, not document.write: inside an app document.write throws NotSupportedError, and the app keeps running without what it would have written.",
   "fallback.text is required as for every Show: what the app shows and its key numbers, for a person who cannot run it.",
 ].join("\n");
