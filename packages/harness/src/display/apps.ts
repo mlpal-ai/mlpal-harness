@@ -35,6 +35,7 @@ export function modelAppsWhy(policy: AppsPolicy | undefined): string {
     case "hop_none":
     case "hop_author_only":
       return "this agent's author turned model-written apps off";
+    // never decided since 2026-12-05 (app.ts); kept for an envelope an older engine made
     case "hosted_model_off":
       return "apps you write are not shown on a hosted page";
     default:

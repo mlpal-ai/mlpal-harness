@@ -37,7 +37,10 @@ describe("the run's app policy", () => {
   test("only a client that declares the app level gets one", () => {
     expect(resolveApps(BLOCKS_ONLY, { hosted: false })).toBeUndefined();
     expect(resolveApps(WEB, undefined)).toEqual({ author: { allowed: true, reason: "default", hosted: false }, model: { allowed: true, reason: "default", hosted: false } });
-    expect(resolveApps(WEB, { hosted: true, hop: "author_and_model" })?.model).toEqual({ allowed: false, reason: "hosted_model_off", hosted: true, hop_apps: "author_and_model" });
+    // a hosted page runs model-written apps as a person's own workspace does (founder, 2026-12-05)
+    expect(resolveApps(WEB, { hosted: true, hop: "author_and_model" })?.model).toEqual({ allowed: true, reason: "hop_setting", hosted: true, hop_apps: "author_and_model" });
+    expect(resolveApps(WEB, { hosted: true })?.model).toEqual({ allowed: true, reason: "default", hosted: true });
+    expect(resolveApps(WEB, { hosted: true, hop: "author" })?.model).toEqual({ allowed: false, reason: "hop_author_only", hosted: true, hop_apps: "author" });
   });
 });
 
@@ -58,7 +61,7 @@ describe("Show kind app", () => {
   });
 
   for (const [name, apps, why] of [
-    ["a hosted page", { hosted: true, hop: "author_and_model" as const }, "apps you write are not shown on a hosted page"],
+    ["a hosted page whose HOP keeps to author apps", { hosted: true, hop: "author" as const }, "this agent's author turned model-written apps off"],
     ["a HOP with apps none", { hosted: false, hop: "none" as const }, "this agent's author turned model-written apps off"],
     ["a HOP with author apps only", { hosted: false, hop: "author" as const }, "this agent's author turned model-written apps off"],
   ] as const) {
