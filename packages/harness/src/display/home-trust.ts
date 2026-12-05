@@ -18,15 +18,20 @@ import type { Profile } from "../profile/types";
  *   everything under it (a script may import any file of its HOP) are owned by root and writable by no group or other,
  *   and this process is not root (as root, everything would pass).
  * - `project` (`<workspace>/.yodex/hops/`): may arrive with a cloned repository. Not trusted.
+ * - `user` or `project`, installed by the person (0.37.0, protocol hop-install.ts): trusted once the person trusted it,
+ *   which the host checks against its own record of name@version and the hash of the HOP's files as they are now
+ *   (`personTrusted`); the engine never reads that record, and a HOP never says it of itself.
  *
  * Anything that cannot be checked (no uid on this platform, a file that cannot be stat'ed) is not trusted.
  */
 
-export type HomeTrust = { trusted: true; why: "builtin" | "local_dir" | "vendored" } | { trusted: false; why: string };
+export type HomeTrust = { trusted: true; why: "builtin" | "local_dir" | "vendored" | "person" } | { trusted: false; why: string; trustable?: true };
 
 export interface HomeTrustOptions {
   /** The HOP's directory was named on the command line that started this process (`--hop <dir>`). Default false. */
   pathNamedByPerson?: boolean;
+  /** The host found the person's trust of this HOP, as its files are now (a `user` or `project` HOP only). Default false. */
+  personTrusted?: boolean;
   /** This process's uid; default process.getuid(). */
   uid?: number;
   /** Owner and mode of a path (after links); default fs.statSync. */
@@ -40,17 +45,20 @@ export function homeTrust(p: Pick<Profile, "source" | "dir"> & { ui?: HopUi }, o
     case "path":
       return opts.pathNamedByPerson === true ? { trusted: true, why: "local_dir" } : { trusted: false, why: "a HOP loaded by path that this process's own command line did not name" };
     case "project":
-      return { trusted: false, why: "a HOP found in the workspace's .yodex/hops, which may come with a cloned repository" };
+      return opts.personTrusted === true ? { trusted: true, why: "person" } : { trusted: false, why: "a HOP found in the workspace's .yodex/hops, which may come with a cloned repository", trustable: true };
     case "user":
-      return vendored(p.dir, opts);
+      return userHop(p.dir, opts);
   }
 }
 
-function vendored(dir: string | null, opts: HomeTrustOptions): HomeTrust {
+function userHop(dir: string | null, opts: HomeTrustOptions): HomeTrust {
   if (!dir) return { trusted: false, why: "the HOP has no directory" };
   const v = vendoredTree(dir, { withParent: true, ...(opts.uid !== undefined ? { uid: opts.uid } : {}), ...(opts.stat ? { stat: opts.stat } : {}) });
   if (v.vendored) return { trusted: true, why: "vendored" };
-  return { trusted: false, why: v.byUser ? "installed under ~/.yodex/hops by this user (the catalog), not vendored by the image" : v.why };
+  // The person may trust only a tree that is theirs: one partly root's (a vendoring gone wrong) stays untrusted.
+  if (!v.byUser) return { trusted: false, why: v.why };
+  if (opts.personTrusted === true) return { trusted: true, why: "person" };
+  return { trusted: false, why: "installed under ~/.yodex/hops by this user (the catalog or an archive), not vendored by the image", trustable: true };
 }
 
 /** The ownership test every vendored check shares (plugins/vendored.ts): the HOP's tree, a pinned interpreter and its

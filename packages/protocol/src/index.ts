@@ -22,3 +22,4 @@ export * from "./apps.js";
 export * from "./criteria.js";
 export * from "./briefs.js";
 export * from "./catch-up.js";
+export * from "./hop-install.js";

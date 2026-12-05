@@ -1,4 +1,5 @@
 import type { BlockDisplay, TextDisplay } from "./display/envelope.js";
+import type { HomeTrustOffer } from "./hop-install.js";
 import type { HomePersonalise } from "./ui-state.js";
 import type { HomeBlockSize, HomeToolView, HopVocabulary } from "./home-authoring.js";
 import type { HopUiApps } from "./display/app.js";
@@ -122,13 +123,14 @@ export interface HomeBlock {
  * Why a HOP's home scripts did not run, when they did not (then `blocks` is `[]`); a client may ignore it and draw the
  * starters alone.
  * - `not_trusted`: the HOP is not the person's or the platform's own code (installed from the catalog, or found in the
- *   workspace's `.yodex/hops`); only a builtin, image-vendored or `--hop <dir>` HOP runs home scripts.
+ *   workspace's `.yodex/hops`); only a builtin, image-vendored or `--hop <dir>` HOP runs home scripts, or (0.37.0,
+ *   hop-install.ts) one the person trusted as its files are now.
  * - `off`: the serve's kill switch (`YODEX_HOME_SCRIPTS=off`).
  */
 export type HomeScripts = "not_trusted" | "off";
 
 /** The home of one HOP. `hop` is `name@version`. */
-export interface HomeView {
+export interface HomeView extends HomeTrustOffer {
   hop: string;
   starters: string[];
   /** `ui.home.headline`: one line the HOP's author wrote (plain text, at most 120 characters), shown with the HOP's

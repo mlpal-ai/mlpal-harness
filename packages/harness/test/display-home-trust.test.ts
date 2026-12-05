@@ -87,6 +87,31 @@ describe("homeTrust: what the loader and the filesystem say, never the HOP", () 
   });
 });
 
+describe("homeTrust: a HOP the person installed and trusted (0.37.0 hop_trust)", () => {
+  const ui = (): HopUi => ({ starters: [], home: { blocks: [scriptBlock("a", "true\n")] } });
+  const mine = () => ({ uid: 1000, mode: 0o755 });
+
+  test("the person's own files in ~/.yodex/hops or the workspace's .yodex/hops: trustable until trusted, then trusted", () => {
+    expect(homeTrust({ source: "user", dir: hop, ui: ui() }, { uid: 1000, stat: mine })).toMatchObject({ trusted: false, trustable: true });
+    expect(homeTrust({ source: "user", dir: hop, ui: ui() }, { uid: 1000, stat: mine, personTrusted: true })).toEqual({ trusted: true, why: "person" });
+    expect(homeTrust({ source: "project", dir: hop, ui: ui() })).toMatchObject({ trusted: false, trustable: true });
+    expect(homeTrust({ source: "project", dir: hop, ui: ui() }, { personTrusted: true })).toEqual({ trusted: true, why: "person" });
+  });
+
+  test("vendored stays vendored; a path HOP, a tree that cannot be checked and root as the engine are never the person's to trust", () => {
+    expect(homeTrust({ source: "user", dir: hop, ui: ui() }, { uid: 1000, stat: () => ({ uid: 0, mode: 0o755 }), personTrusted: true })).toEqual({ trusted: true, why: "vendored" });
+    const path = homeTrust({ source: "path", dir: hop, ui: ui() }, { personTrusted: true });
+    expect(path.trusted).toBe(false);
+    expect("trustable" in path).toBe(false);
+    const failing = homeTrust({ source: "user", dir: hop, ui: ui() }, { uid: 1000, personTrusted: true, stat: () => { throw new Error("EACCES"); } });
+    expect(failing).toMatchObject({ trusted: false });
+    expect("trustable" in failing).toBe(false);
+    const asRoot = homeTrust({ source: "user", dir: hop, ui: ui() }, { uid: 0, stat: mine, personTrusted: true });
+    expect(asRoot).toMatchObject({ trusted: false, why: expect.stringContaining("root") });
+    expect(homeTrust({ source: "user", dir: null }, { personTrusted: true }).trusted).toBe(false);
+  });
+});
+
 describe("HomeResolver: scripts not run", () => {
   for (const why of ["not_trusted", "off"] as const) {
     test(`${why}: the starters, blocks [], the reason; no script reaches spawn, on get or on a second get`, async () => {
