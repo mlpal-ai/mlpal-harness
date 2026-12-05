@@ -44,12 +44,19 @@ export const APP_FRAME_HTML =
 
 const sources = (base: string, extra: readonly string[]) => [base, ...extra].join(" ");
 
+/** An origin a page that embeds the frame may have: https, or plain http on loopback only (`localhost`, a name under it,
+ *  127.0.0.1), for a person's own laptop and for tests. Lowercase, no path, nothing that could end a directive. */
+export const PAGE_ORIGIN = /^(?:https:\/\/[a-z0-9](?:[a-z0-9-]{0,62})(?:\.[a-z0-9](?:[a-z0-9-]{0,62}))*|http:\/\/(?:(?:[a-z0-9](?:[a-z0-9-]{0,62})\.)*localhost|127\.0\.0\.1))(?::\d{1,5})?$/;
+
 /** The frame's Content-Security-Policy. Every host source is re-checked here, so a value that reached this function
- *  some other way still cannot end a directive or add a keyword. */
-export function appFrameCsp(p: AppFrameParams): string {
+ *  some other way still cannot end a directive or add a keyword. `ancestors`: who may embed it, `'self'` beside the
+ *  page; the apps origin names the page's origin (app-origin.ts). */
+export function appFrameCsp(p: AppFrameParams, ancestors = "'self'"): string {
   const ok = (list: readonly string[] | undefined) => (list ?? []).filter((d) => d.length <= APP_LIMITS.domainChars && CSP_ORIGIN.test(d)).slice(0, APP_LIMITS.domains);
   const resource = p.kind === "widget" ? ok(p.csp?.resource) : [];
   const connect = p.kind === "widget" ? ok(p.csp?.connect) : [];
+  // re-checked like every source: anything but 'self' or one page origin embeds nowhere
+  const embedders = ancestors === "'self'" || PAGE_ORIGIN.test(ancestors) ? ancestors : "'none'";
   return [
     "default-src 'none'",
     `script-src ${sources("'unsafe-inline'", resource)}`,
@@ -63,16 +70,16 @@ export function appFrameCsp(p: AppFrameParams): string {
     "object-src 'none'",
     "form-action 'none'",
     "base-uri 'none'",
-    "frame-ancestors 'self'",
+    `frame-ancestors ${embedders}`,
     "sandbox allow-scripts",
   ].join("; ");
 }
 
 /** The response headers of `app-frame`. */
-export function appFrameHeaders(p: AppFrameParams): Record<string, string> {
+export function appFrameHeaders(p: AppFrameParams, ancestors?: string): Record<string, string> {
   return {
     "content-type": "text/html; charset=utf-8",
-    "content-security-policy": appFrameCsp(p),
+    "content-security-policy": appFrameCsp(p, ancestors),
     "referrer-policy": "no-referrer",
     "x-content-type-options": "nosniff",
     "cache-control": "no-store",

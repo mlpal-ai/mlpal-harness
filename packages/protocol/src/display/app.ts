@@ -22,8 +22,8 @@ export const MCP_APPS_PROTOCOL_VERSION = "2026-01-26";
 /** The MIME type of an MCP Apps UI resource. */
 export const MCP_APP_MIME_TYPE = "text/html;profile=mcp-app";
 
-/** `ui.apps` in hop.yaml: which apps this HOP's sessions may run. Absent: author widgets on, and model-written apps on in
- *  a person's own workspace; hosted pages never run model-written apps at launch, whatever this says. */
+/** `ui.apps` in hop.yaml: which apps this HOP's sessions may run. Absent: author widgets and model-written apps on, in a
+ *  person's own workspace and on hosted pages alike. */
 export const HOP_UI_APPS = ["none", "author", "author_and_model"] as const;
 export type HopUiApps = (typeof HOP_UI_APPS)[number];
 
@@ -70,7 +70,9 @@ export const APP_LIMITS = {
   initTimeoutMs: 10_000,
 } as const;
 
-/** Why an app may or may not run here; the envelope records it and the builder's view says it in words. */
+/** Why an app may or may not run here; the envelope records it and the builder's view says it in words.
+ *  `hosted_model_off` is no longer decided (hosted pages run model-written apps since 2026-12-05); it stays so an
+ *  envelope an older engine recorded still reads. */
 export const APP_POLICY_REASONS = ["default", "hop_setting", "hop_none", "hop_author_only", "hosted_model_off"] as const;
 export type AppPolicyReason = (typeof APP_POLICY_REASONS)[number];
 
@@ -92,8 +94,10 @@ export const appPolicySchema = z
 export type AppPolicyDecision = z.infer<typeof appPolicySchema>;
 
 /**
- * The policy matrix (HOP setting × own or hosted × source). `none` turns both sources off; a hosted page never runs a
- * model-written app at launch, whatever the HOP says; `author` keeps model-written apps off everywhere.
+ * The policy matrix (HOP setting × own or hosted × source). `none` turns both sources off; `author` keeps model-written
+ * apps off everywhere. A hosted page decides as a person's own workspace does (founder, 2026-12-05): a model-written app
+ * runs there too, in the same sealed frame, on the apps origin where one is configured, and only after the person opens
+ * it. `hosted` is still recorded, for the builder's view.
  */
 export function decideApp(source: AppSource, input: AppPolicyInput): AppPolicyDecision {
   const base = { hosted: input.hosted, ...(input.hop ? { hop_apps: input.hop } : {}) };
@@ -101,7 +105,6 @@ export function decideApp(source: AppSource, input: AppPolicyInput): AppPolicyDe
   if (input.hop === "none") return { allowed: false, reason: "hop_none", ...base };
   if (source === "author") return { allowed: true, reason: set ? "hop_setting" : "default", ...base };
   if (input.hop === "author") return { allowed: false, reason: "hop_author_only", ...base };
-  if (input.hosted) return { allowed: false, reason: "hosted_model_off", ...base };
   return { allowed: true, reason: set ? "hop_setting" : "default", ...base };
 }
 

@@ -28,7 +28,8 @@ describe("the app policy matrix: HOP setting × own or hosted × source", () => 
     [undefined, "own", "author", true, "default"],
     [undefined, "own", "model", true, "default"],
     [undefined, "hosted", "author", true, "default"],
-    [undefined, "hosted", "model", false, "hosted_model_off"],
+    // hosted pages decide as a person's own workspace does (founder, 2026-12-05)
+    [undefined, "hosted", "model", true, "default"],
     ["none", "own", "author", false, "hop_none"],
     ["none", "own", "model", false, "hop_none"],
     ["none", "hosted", "author", false, "hop_none"],
@@ -40,8 +41,7 @@ describe("the app policy matrix: HOP setting × own or hosted × source", () => 
     ["author_and_model", "own", "author", true, "hop_setting"],
     ["author_and_model", "own", "model", true, "hop_setting"],
     ["author_and_model", "hosted", "author", true, "hop_setting"],
-    // launch rule: a hosted page never runs a model-written app, whatever the HOP says
-    ["author_and_model", "hosted", "model", false, "hosted_model_off"],
+    ["author_and_model", "hosted", "model", true, "hop_setting"],
   ];
   test("covers every HOP setting", () => expect(new Set(rows.map((r) => r[0]))).toEqual(new Set([undefined, ...HOP_UI_APPS])));
   for (const [hop, where, source, allowed, reason] of rows) {
