@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### Protocol 0.37.0: acceptance criteria, briefs with budgets, "Since you left", the apps origin (additive, 2026-12-05)
+### Protocol 0.37.0: acceptance criteria, briefs with budgets, "Since you left" and its spoken catch-up, the apps origin (additive, 2026-12-05)
 
 Items 10c (evidence tied to acceptance criteria) and 9 (mission control) of the UI roadmap, and model-written apps on
 an origin of their own, on 0.36.0 (next/harness-2026-12-05d):
@@ -52,6 +52,12 @@ an origin of their own, on 0.36.0 (next/harness-2026-12-05d):
   (`frame-ancestors`, re-checked against `PAGE_ORIGIN`; anything else embeds nowhere). New: `APP_ORIGIN_TEMPLATE`,
   `APP_ORIGIN_LABEL`, `APP_ORIGIN_PARENT_PARAM`, `appOriginOf`, `appOriginFrameUrl`, `appOriginFrameHtml` (a loader
   that takes its one message only from the page's origin) and `appOriginFrameHeaders`.
+- Spoken catch-up (W5-S, additive in `spoken-catchup.ts`): `ServerCapability` gains `spoken_catchup`, offered only on
+  a person's own workspace while the serve's gateway lists a speech model. `POST voice-catchup`
+  (`SpokenCatchupRequest`: exactly one of `sessionId` and `inbox`, optional `since`) answers a `SpokenCatchup` (the
+  words as caption `sentences`, at most `SPOKEN_CATCHUP_MAX_CHARS`, and an audio id); `GET voice-catchup/<id>` serves
+  the audio with byte ranges, kept `SPOKEN_CATCHUP_TTL_S`. Refusals are `SpokenCatchupFailure` with a
+  `SpokenCatchupErrorCode` whose HTTP status matches it.
 - Consumers (yodex serve, the web UI) pin 0.37.0; an older client ignores each one.
 
 ### Protocol 0.36.0: standing allows (additive, 2026-12-05)
