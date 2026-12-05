@@ -7,6 +7,8 @@ import {
   checkShowInput,
   type AppCallRefusal,
   type AskCause,
+  type StandingAllow,
+  type StandingAllowRefusal,
   attachmentPath,
   toolResultBlocksSchema,
   uploadSourceSchema,
@@ -304,10 +306,6 @@ describe("0.22.4 (SandboxRefusal: the remote sandbox at capacity)", () => {
 });
 
 describe("0.35.0 (apps: the sealed app frame, app_call, ui.apps; additive)", () => {
-  test("version", () => {
-    expect(HARNESS_PROTOCOL_VERSION).toBe("0.35.0");
-    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.35.0");
-  });
 
   test("a serve may offer apps; a widget's call and its three answers are typed and survive the wire", () => {
     const capability: ServerCapability = "apps";
@@ -618,5 +616,32 @@ describe("0.22.5 (SessionStoreGrant: the session store credential on the message
     // @ts-expect-error a read carries no grant
     const load: ClientMessage = { type: "load_session", sessionId: "s", store };
     expect(load.type).toBe("load_session");
+  });
+});
+
+describe("0.36.0 (standing allows: list and revoke what a person allowed; additive)", () => {
+  test("version", () => {
+    expect(HARNESS_PROTOCOL_VERSION).toBe("0.36.0");
+    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.36.0");
+  });
+
+  test("a serve may list a person's standing allows and take one back; each kind survives the wire", () => {
+    const capability: ServerCapability = "standing_allows";
+    const list = { type: "list_allows", requestId: "r1" } satisfies ClientMessage;
+    const revokeGrant = { type: "revoke_allow", requestId: "r2", allow: { kind: "session", sessionId: "s1", key: "Bash:git" } } satisfies ClientMessage;
+    const revokeRule = { type: "revoke_allow", requestId: "r3", allow: { kind: "rule", rule: "Bash(git push *)" } } satisfies ClientMessage;
+    const allows: StandingAllow[] = [
+      { kind: "session", sessionId: "s1", key: "Bash:git", covers: "git commands", at: "2026-12-05T10:00:00.000Z" },
+      { kind: "rule", rule: "Bash(git push *)", file: ".yodex/settings.json" },
+    ];
+    const answer: ServerMessage = { type: "allows", requestId: "r1", allows };
+    const refused: ServerMessage = { type: "error", requestId: "r2", code: "allow_not_found", message: "nothing standing matches it" };
+    const code: StandingAllowRefusal = "allow_unavailable";
+    // @ts-expect-error a HOP's own rules are its author's: never a standing allow of the person's
+    const hopRule: StandingAllow = { kind: "hop", rule: "Bash(kubectl get *)" };
+    const back = JSON.parse(JSON.stringify({ list, revokeGrant, revokeRule, answer, refused })) as Record<string, ClientMessage | ServerMessage>;
+    expect(back.answer).toEqual(answer);
+    expect(back.revokeRule).toEqual(revokeRule);
+    expect([capability, code, hopRule.kind, (back.refused as { code?: string }).code]).toEqual(["standing_allows", "allow_unavailable", "hop", "allow_not_found"]);
   });
 });

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Protocol 0.36.0: standing allows (additive, 2026-12-05)
+
+Item 10 of the UI roadmap (approvals with policy), on 0.35.0 (next/harness-2026-12-05b):
+
+- `ServerCapability` gains `standing_allows`: a person sees and takes back the allows they gave that still answer asks
+  without asking, on their own workspace (a serve whose connections are other principals' does not offer it).
+- Types (`approval.ts`): `StandingAllow` (`session`: an "Allow for this session" grant the serve holds, with its key,
+  what it covers, when and by whom; `rule`: an allow rule in the workspace's own settings file), `StandingAllowRef`, and
+  the refusals `StandingAllowRefusal` (`allow_not_found`, `allow_unavailable`, also in `ErrorCode`). A HOP's own rules
+  are its author's: never listed, read from `describe_hop`.
+- Messages: `list_allows` and `revoke_allow` (`allow: StandingAllowRef`), both answered with `allows` (newest first;
+  after a revoke, the list without it), or `error` with a refusal code.
+- Consumers (yodex serve, the web UI) pin 0.36.0; an older client ignores each one.
+
 ### Protocol 0.35.0: apps in a sealed frame (additive, 2026-12-05)
 
 W3-A (DISPLAY-PROTOCOL-v0 §9), merged onto 0.34.0 (next/harness-2026-12-05b):

@@ -61,3 +61,38 @@ export interface AskAnswered {
   covers?: string;
   why?: AskWhy;
 }
+
+/**
+ * 0.36.0 (capability "standing_allows"): an allow a person gave that still answers asks without asking them, on their
+ * own workspace. `session`: an "Allow for this session" answer (`AskAnswered.scope` "session"), held by the serve until
+ * the session's engine stops. `rule`: an allow rule in the workspace's own settings (`.yodex/settings.json`
+ * `permissions.allow`; a CLI's "always allow" writes one). A HOP's own rules are its author's and are never listed here:
+ * a client reads them from `describe_hop`.
+ */
+export type StandingAllow =
+  | {
+      kind: "session";
+      sessionId: string;
+      /** What the grant answers, as the serve keys it (`Bash:git`, a tool name): what `revoke_allow` names. */
+      key: string;
+      /** What it covers, in words, as the card offered it ("git commands"). */
+      covers: string;
+      /** When the person gave it (ISO 8601, engine clock). */
+      at: string;
+      /** The verified principal that gave it, when the host has one. */
+      principal?: string;
+    }
+  | {
+      kind: "rule";
+      /** The rule as written (`Bash(git push *)`). */
+      rule: string;
+      /** The settings file that holds it, relative to the workspace root (`.yodex/settings.json`). */
+      file: string;
+    };
+
+/** 0.36.0: the allow `revoke_allow` takes back. */
+export type StandingAllowRef = { kind: "session"; sessionId: string; key: string } | { kind: "rule"; rule: string };
+
+/** 0.36.0: why `revoke_allow` was refused (`error.code`). `allow_not_found`: nothing standing matches it (already
+ *  revoked, or the session's engine has stopped); `allow_unavailable`: the settings file could not be read or written. */
+export type StandingAllowRefusal = "allow_not_found" | "allow_unavailable";

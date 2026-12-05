@@ -1,4 +1,4 @@
-import type { AnswerScope, AskWhy } from "./approval.js";
+import type { AnswerScope, AskWhy, StandingAllow, StandingAllowRef, StandingAllowRefusal } from "./approval.js";
 import type { Author } from "./author.js";
 import type { ContentBlock } from "./content.js";
 import type { PeerMessage } from "./control.js";
@@ -123,6 +123,7 @@ export type ServerCapability =
   | "voice_input" // 0.34.0: POST voice-input beside the page, behind the same cookie: one short recording in, its words out, with the serve's own credential (voice-input.ts)
   | "session_canvas" // 0.34.0 (ui-state.ts): get_canvas / set_canvas, what a person chose about a session's canvas, kept beside it
   | "home_overlay" // 0.34.0 (ui-state.ts): get_home_overlay / set_home_overlay, the person's own layer over a HOP's home
+  | "standing_allows" // 0.36.0 (approval.ts): list_allows / revoke_allow, the allows a person gave that still answer asks; a workspace's own serve only
   | "attachment_files"; // 0.29.0: run.blocks' inline images and PDFs are kept in the workspace's uploads/ and the history carries an upload reference (content.ts uploadSourceSchema); the bytes are at attachments/<sha256> beside the page, behind the same cookie
 
 /** 0.22.0: a schedule as a client writes it (SCHEDULES-WIRE.md §1). `cadence`: `every <dur>` | `daily@HH:MM` | a
@@ -604,6 +605,11 @@ export type ClientMessage =
   | { type: "delete_session"; requestId?: string; sessionId: string }
   /** 0.20.5: under hop_per_run, `hop` lists the models that HOP's key may use. */
   | { type: "list_models"; requestId?: string; hop?: string }
+  /** 0.36.0 (capability "standing_allows"): the person's standing allows, answered with `allows`. */
+  | { type: "list_allows"; requestId: string }
+  /** 0.36.0 (capability "standing_allows"): take one back; answered with `allows` (the list after it), or `error` with a
+   *  `StandingAllowRefusal` code. The next call it covered is asked again. */
+  | { type: "revoke_allow"; requestId: string; allow: StandingAllowRef }
   | { type: "list_skills"; requestId?: string }
   /** yodex/2: `limit` returns the newest `limit` entries (before `before`, an entry uuid, when
    *  given); `session_history.hasMore` says whether older entries exist. */
@@ -751,6 +757,8 @@ export type ServerMessage =
   | { type: "session_defaults"; requestId?: string; sessionId: string; defaults: SessionDefaults }
   /** yodex/2 (capability "describe_hop"). */
   | { type: "hop"; requestId?: string; hop: HopView }
+  /** 0.36.0 (capability "standing_allows"): every allow that still answers without asking, newest first. */
+  | { type: "allows"; requestId: string; allows: StandingAllow[] }
   /** W3-1 (capability "hop_home"): the cached view, at once. */
   | ({ type: "home"; requestId: string } & HomeView)
   /** W3-1 (capability "hop_home"): one block after its refresh, on the connection that asked; replaces that block. */
@@ -871,7 +879,9 @@ export type ErrorCode =
   /** W2-K (capability "memory_correct"): a memory message the serve could not read; the message names the field. */
   | MemoryErrorCode
   /** W3-C (capabilities "session_canvas", "home_overlay"): ui-state.ts. */
-  | UiStateErrorCode;
+  | UiStateErrorCode
+  /** 0.36.0 (capability "standing_allows"): approval.ts. */
+  | StandingAllowRefusal;
 
 /** P2 1.1 (capability "queue"): the run was queued on the session's inbox behind another holder's turn. `position` is
  *  the store's (1 = next to run; answers to open asks go first), null when the item no longer waits (a replay of one
@@ -942,4 +952,4 @@ export const CLOSE_PRINCIPAL_REFUSED = { code: 4403, reason: "principal refused"
 
 /** This package's version, sent as `ready.engine.harnessProtocol`. Kept equal to package.json
  *  (a test checks). */
-export const HARNESS_PROTOCOL_VERSION = "0.35.0";
+export const HARNESS_PROTOCOL_VERSION = "0.36.0";
