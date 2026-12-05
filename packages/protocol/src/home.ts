@@ -1,5 +1,6 @@
 import type { BlockDisplay, TextDisplay } from "./display/envelope.js";
 import type { HomePersonalise } from "./ui-state.js";
+import type { HomeBlockSize, HomeToolView, HopVocabulary } from "./home-authoring.js";
 import type { HopUiApps } from "./display/app.js";
 
 /**
@@ -48,7 +49,8 @@ export type HopUiDetail = (typeof HOP_UI_DETAILS)[number];
 /** `ui` as `describe_hop` shows it (`HopView.ui`): what hop.yaml declares, script paths relative to the HOP's directory. */
 export interface HopUiView {
   starters: string[];
-  home?: { headline?: string; blocks: Array<{ id: string; title: string; script: string; refresh: string; kind?: HomeBlockKind }> };
+  /** A block has `script` or (0.37.0, home-authoring.ts) `tool`, never both; `size` only when hop.yaml declares it. */
+  home?: { headline?: string; blocks: Array<{ id: string; title: string; script?: string; tool?: HomeToolView; refresh: string; kind?: HomeBlockKind; size?: HomeBlockSize }> };
   /** Absent when hop.yaml does not set it. */
   detail?: HopUiDetail;
   /** W3-C (ui-state.ts): what a person may change on the home; absent when hop.yaml does not set it. */
@@ -57,6 +59,8 @@ export interface HopUiView {
   apps?: HopUiApps;
   /** (W3-A) Per MCP server, the only origins its widgets may reach; absent when hop.yaml does not set it. */
   widget_domains?: Record<string, string[]>;
+  /** 0.37.0 (home-authoring.ts): the HOP's own words; absent when hop.yaml does not set them. */
+  vocabulary?: HopVocabulary;
 }
 
 /**
@@ -71,9 +75,11 @@ export interface HopUiView {
  * - `interpreter_not_trusted`: a vendored HOP's script found no root-owned, read-only interpreter on PATH (or is not a
  *   .py or .sh file), so it was not run.
  * - `sandbox`: the sandbox took back something it wrote where a command may not write.
- * - `not_started`: it could not be started (no interpreter, the file is gone).
+ * - `not_started`: it could not be started (no interpreter, the file is gone; a tool block's server is not connected
+ *   or lists no such tool).
+ * - `tool_error` (0.37.0, home-authoring.ts): a tool block's tool answered an error.
  */
-export type HomeRefreshError = "timeout" | "exit_nonzero" | "output_too_large" | "not_json" | "invalid_block" | "kind_mismatch" | "denied" | "interpreter_not_trusted" | "sandbox" | "not_started";
+export type HomeRefreshError = "timeout" | "exit_nonzero" | "output_too_large" | "not_json" | "invalid_block" | "kind_mismatch" | "denied" | "interpreter_not_trusted" | "sandbox" | "not_started" | "tool_error";
 
 /**
  * One home block as the client draws it.
@@ -93,6 +99,8 @@ export interface HomeBlock {
    *  can lay the home out before it fills; absent when the author declared none. A script that prints another kind
    *  leaves the block in its error state with `error: "kind_mismatch"`. */
   kind?: HomeBlockKind;
+  /** 0.37.0 (home-authoring.ts): the size hop.yaml declares for the block; absent: `defaultBlockSize(kind)`. */
+  size?: HomeBlockSize;
   as_of: string | null;
   stale: boolean;
   display: BlockDisplay | TextDisplay | null;
@@ -120,4 +128,6 @@ export interface HomeView {
   /** W3-C (ui-state.ts): what a person may change on this home, when hop.yaml sets `ui.personalise`; absent: anything
    *  (PERSONALISE_DEFAULT). */
   personalise?: HomePersonalise;
+  /** 0.37.0 (home-authoring.ts): the HOP's own words, when hop.yaml sets `ui.vocabulary`. */
+  vocabulary?: HopVocabulary;
 }

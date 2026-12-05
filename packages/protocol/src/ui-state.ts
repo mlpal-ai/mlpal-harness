@@ -2,6 +2,7 @@ import { z } from "zod";
 import { BLOCK_ID } from "./display/catalog.js";
 import { displayEnvelopeSchema, type DisplayEnvelope } from "./display/envelope.js";
 import { plainText } from "./display/fields.js";
+import { HOME_BLOCK_SIZES, type HomeBlockSize } from "./home-authoring.js";
 
 /**
  * W3-C, home to session: what a person changes on the HOP's home and on a session's canvas, kept apart from what the
@@ -100,6 +101,9 @@ const homeOverlaySchema = z
     /** Author blocks the person took off their home. */
     hidden: z.array(z.string().regex(BLOCK_ID)).max(UI_STATE_LIMITS.orderIds),
     kept: z.array(keptBlockSchema).max(UI_STATE_LIMITS.kept),
+    /** 0.37.0 (home-authoring.ts, capability `home_sizes`): the person's size for a block, author or kept, by id;
+     *  a block not listed keeps its author's size. */
+    sizes: z.record(z.string().max(40), z.enum(HOME_BLOCK_SIZES)).optional(),
   })
   .strict();
 
@@ -110,6 +114,8 @@ export interface HomeOverlay {
   order: string[];
   hidden: string[];
   kept: KeptBlock[];
+  /** 0.37.0: written only to a serve that lists `home_sizes`. */
+  sizes?: Record<string, HomeBlockSize>;
 }
 
 // ── The session's layer: the canvas ──────────────────────────────────────────────────────────────────────────────
@@ -211,6 +217,11 @@ export function checkHomeOverlay(raw: unknown, o: OverlayCheckOptions): UiStateC
   if (new Set(ov.order).size !== ov.order.length) return fault("ui_state_invalid", "order: an id is listed twice");
   if (ov.order.length && !allow.has("order")) return fault("locked_by_author", "this HOP's author does not let a person arrange its home");
   if (lockedMoved(ov.order, o.authorBlocks, locked)) return fault("locked_by_author", "a locked block keeps the place the author gave it");
+  const sized = Object.keys(ov.sizes ?? {});
+  if (sized.length > UI_STATE_LIMITS.orderIds) return fault("ui_state_too_large", `sizes: at most ${UI_STATE_LIMITS.orderIds}`);
+  if (sized.length && !allow.has("order")) return fault("locked_by_author", "this HOP's author does not let a person arrange its home");
+  const sizedLocked = sized.find((id) => locked.has(id));
+  if (sizedLocked) return fault("locked_by_author", `${sizedLocked} is locked by the HOP's author: it keeps the size the author gave it`);
   return { ok: true, value: { ...ov, kept } };
 }
 

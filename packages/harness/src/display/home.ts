@@ -140,16 +140,32 @@ export class HomeResolver {
    *  every interested caller has left is killed. Without one, the caller's interest never ends. */
   get(onUpdate?: (block: HomeBlock) => void, signal?: AbortSignal): HomeView {
     const view = this.view();
-    if (this.opts.scripts !== "run" || this.closed || signal?.aborted) return view;
+    for (const run of this.start(signal)) if (onUpdate) void run.then(onUpdate);
+    return view;
+  }
+
+  /** 0.37.0 (the terminal's `/home`): as `get`, then the view once every refresh it started or joined has ended. */
+  async settled(signal?: AbortSignal): Promise<HomeView> {
+    const view = this.view();
+    const runs = this.start(signal);
+    if (!runs.length) return view;
+    await Promise.all(runs);
+    return this.view();
+  }
+
+  /** Every block's refresh that is running or due, joined by `signal`'s interest. */
+  private start(signal: AbortSignal | undefined): Promise<HomeBlock>[] {
+    if (this.opts.scripts !== "run" || this.closed || signal?.aborted) return [];
+    const runs: Promise<HomeBlock>[] = [];
     for (const b of this.blocks) {
       const e = this.entries.get(b.id)!;
       const due = e.attemptedAt === null || this.now() - e.attemptedAt >= HOME_LIMITS.rerunAfterMs;
       const run = this.inflight.get(b.id) ?? (due ? this.refresh(b) : undefined);
       if (!run) continue;
       joinRun(run, signal);
-      if (onUpdate) void run.promise.then(onUpdate);
+      runs.push(run.promise);
     }
-    return view;
+    return runs;
   }
 
   /** The cached view, running nothing. */
@@ -157,7 +173,8 @@ export class HomeResolver {
     const starters = [...(this.opts.hop.ui?.starters ?? [])];
     const headline = this.opts.hop.ui?.home?.headline;
     const personalise = this.opts.hop.ui?.personalise;
-    const head = { hop: this.hopLabel, starters, ...(headline !== undefined ? { headline } : {}), ...(personalise !== undefined ? { personalise } : {}) };
+    const vocabulary = this.opts.hop.ui?.vocabulary;
+    const head = { hop: this.hopLabel, starters, ...(headline !== undefined ? { headline } : {}), ...(personalise !== undefined ? { personalise } : {}), ...(vocabulary ? { vocabulary } : {}) };
     if (this.opts.scripts !== "run") return { ...head, blocks: [], scripts: this.opts.scripts };
     this.loadCache();
     return { ...head, blocks: this.blocks.map((b) => this.item(b)) };
@@ -176,6 +193,7 @@ export class HomeResolver {
       id: b.id,
       title: b.title,
       ...(b.kind ? { kind: b.kind } : {}),
+      ...(b.size ? { size: b.size } : {}),
       as_of: e.display ? e.as_of : null,
       stale: e.display !== null && (!e.current || old),
       display: e.display,
@@ -216,7 +234,7 @@ export class HomeResolver {
   }
 
   private async resolve(b: HopUiBlock, signal: AbortSignal, attemptedBefore: number | null): Promise<void> {
-    const ran = await this.opts.run({ block: b.id, scriptPath: b.scriptPath, signal });
+    const ran = await this.opts.run({ block: b.id, ...(b.tool ? { tool: b.tool } : { scriptPath: b.scriptPath }), signal });
     this.metrics.histogram("home.script_ms", ran.ms, { hop: this.opts.hop.name });
     if (!ran.ok) {
       if (ran.error === "cancelled") {

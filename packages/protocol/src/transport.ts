@@ -123,6 +123,7 @@ export type ServerCapability =
   | "voice_input" // 0.34.0: POST voice-input beside the page, behind the same cookie: one short recording in, its words out, with the serve's own credential (voice-input.ts)
   | "session_canvas" // 0.34.0 (ui-state.ts): get_canvas / set_canvas, what a person chose about a session's canvas, kept beside it
   | "home_overlay" // 0.34.0 (ui-state.ts): get_home_overlay / set_home_overlay, the person's own layer over a HOP's home
+  | "home_sizes" // 0.37.0 (home-authoring.ts): set_home_overlay keeps overlay.sizes, the person's size for each home block
   | "standing_allows" // 0.36.0 (approval.ts): list_allows / revoke_allow, the allows a person gave that still answer asks; a workspace's own serve only
   | "attachment_files"; // 0.29.0: run.blocks' inline images and PDFs are kept in the workspace's uploads/ and the history carries an upload reference (content.ts uploadSourceSchema); the bytes are at attachments/<sha256> beside the page, behind the same cookie
 

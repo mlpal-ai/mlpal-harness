@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Protocol 0.37.0 additions: HOP-declared homes and vocabulary (W5-H, additive, 2026-12-05)
+
+Item 12 of the UI roadmap, for the 0.37.0 bump W5-C owns (new file `home-authoring.ts`; the version is not bumped here):
+
+- hop.yaml `ui`: a home block's `size` (`half` | `full`; absent: `defaultBlockSize(kind)`, a table half, else full); a
+  block fed by one read-only MCP tool call (`tool: {server, name, args?}`, of a server `requires.mcp` lists) instead of
+  a script, answering the same `{kind, spec, fallback, as_of?}`; and `vocabulary` (`object` and `run` as `{one, many}`,
+  `verbs.start`, `verbs.ask`). Load errors name the field.
+- Types: `HomeBlockSize`, `HOME_BLOCK_SIZES`, `defaultBlockSize`, `HomeToolView`, `HopNoun`, `HopVocabulary`,
+  `VOCABULARY_LIMITS`. `HopUiView` gains `vocabulary` and per block `size` / `tool` (`script` is then absent);
+  `HomeBlock` gains `size`; `HomeView` gains `vocabulary`; `HomeRefreshError` gains `tool_error`.
+- `HomeOverlay.sizes` (the person's size per block id), checked by `checkHomeOverlay`: resizing is arranging (needs
+  `allow: order`), and a locked block keeps its author's size. `ServerCapability` gains `home_sizes`: a client writes
+  `sizes` only to a serve that lists it.
+- Engine: `createHomeToolRunner` / `homeRunner` / `hopMarksReadOnly` (display/home-tool.ts), `HomeResolver.settled`,
+  `McpManager.toolReadOnly`.
+
 ### Protocol 0.36.0: standing allows (additive, 2026-12-05)
 
 Item 10 of the UI roadmap (approvals with policy), on 0.35.0 (next/harness-2026-12-05b):

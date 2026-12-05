@@ -10,6 +10,7 @@ export * from "./transport.js";
 export * from "./page-context.js";
 export * from "./display/index.js";
 export * from "./home.js";
+export * from "./home-authoring.js";
 export * from "./tools-admin.js";
 export * from "./approval.js";
 export * from "./memory.js";

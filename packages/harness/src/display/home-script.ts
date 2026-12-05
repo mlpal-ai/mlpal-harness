@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { HOME_LIMITS, SYSTEM, type HomeRefreshError } from "@mlpal/harness-protocol";
 import { createPolicy } from "../permission/engine";
-import { scriptCommand } from "../profile/ui";
+import { type HomeToolCall, scriptCommand } from "../profile/ui";
 import { type PinOptions, pinnedCommand, scrubForIsolation } from "./home-isolate";
 import { type ExecPolicy, killProcessGroup, leaseFor } from "../tools/types";
 
@@ -21,8 +21,10 @@ import { type ExecPolicy, killProcessGroup, leaseFor } from "../tools/types";
 export interface HomeScript {
   /** The block id, for the log. */
   block: string;
-  /** Absolute path inside the HOP's directory (the loader checked it). */
-  scriptPath: string;
+  /** Absolute path inside the HOP's directory (the loader checked it); absent for a tool block. */
+  scriptPath?: string;
+  /** 0.37.0: a tool block's call (home-tool.ts); a script runner refuses it as `not_started`. */
+  tool?: HomeToolCall;
   /** Aborting it kills the script's process group; the outcome is `cancelled`. */
   signal?: AbortSignal;
 }
@@ -64,6 +66,7 @@ export function createHomeScriptRunner(opts: HomeScriptRunnerOptions): HomeScrip
   const policy = createPolicy({ mode: "autopilot", deny: [...(opts.deny ?? [])] });
   return async (script) => {
     const started = Date.now();
+    if (!script.scriptPath) return { ok: false, error: "not_started", detail: "the block has no script", ms: 0, stderrBytes: 0, stderrTail: "" };
     let command = scriptCommand(script.scriptPath);
     // the rules judge the line as the author wrote it (`python3 '<path>'`), and, pinned, the line that runs too
     const lines = [command];

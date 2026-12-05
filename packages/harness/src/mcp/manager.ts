@@ -322,6 +322,11 @@ export class McpManager {
     return this.toolsByServer.get(server)?.has(tool) ?? false;
   }
 
+  /** Whether a connected server marks `tool` read-only (its readOnlyHint); false for a tool it does not list. */
+  toolReadOnly(server: string, tool: string): boolean {
+    return this.toolsByServer.get(server)?.get(tool)?.readOnly === true;
+  }
+
   /** Call one tool of a connected server directly (same wrapper as a registered tool: `_meta`,
    *  timeouts, dead-server errors). A server that is not connected is a tool error, not a throw. */
   /** A stdio server's declared env, expanded. Declaring is the only way a value reaches the child,

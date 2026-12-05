@@ -1002,6 +1002,12 @@ export function composeProfile(
   // v1.3: every kube credential preflight is asked to reach must be declared
   const unknownKube = (composed.requires?.kube ?? []).filter((k) => !composed.kubeCredentials?.some((c) => c.name === k.credential));
   if (unknownKube.length) throw new Error(`profile "${composed.name}" requires.kube names ${unknownKube.map((k) => `"${k.credential}"`).join(", ")}, which no kube credential declares`);
+  // 0.37.0: a tool block calls a server the HOP requires (or runs itself), so preflight and the person see the need
+  const servers = new Set([...(composed.requires?.mcp ?? []).map((m) => m.name), ...(composed.processes?.mcp_stdio ?? []).map((m) => m.name)]);
+  composed.ui?.home?.blocks.forEach((b, i) => {
+    if (b.tool && !servers.has(b.tool.server))
+      throw new Error(`profile "${composed.name}" ui.home.blocks[${i}].tool.server names "${b.tool.server}", which requires.mcp does not list: add { name: ${b.tool.server} } to requires.mcp`);
+  });
   // Rule 6: a HOP's own pins must fit its own policy (the publisher refuses the same with a 422).
   const outside = pinsOutsidePolicy(composed);
   if (outside.length) {

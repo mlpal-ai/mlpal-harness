@@ -72,7 +72,7 @@ describe("homeTrust: what the loader and the filesystem say, never the HOP", () 
 
   test("one group- or other-writable path, a path this user owns, root as the engine, a stat that fails: not trusted", () => {
     const u = ui();
-    const script = realpathSync(u.home!.blocks[0]!.scriptPath);
+    const script = realpathSync(u.home!.blocks[0]!.scriptPath!);
     expect(homeTrust({ source: "user", dir: hop, ui: u }, { uid: 1000, stat: (p) => ({ uid: 0, mode: p === script ? 0o775 : 0o755 }) }).trusted).toBe(false);
     expect(homeTrust({ source: "user", dir: hop, ui: u }, { uid: 1000, stat: (p) => ({ uid: p === realpathSync(join(hop, "ui")) ? 1000 : 0, mode: 0o755 }) }).trusted).toBe(false);
     expect(homeTrust({ source: "user", dir: hop, ui: u }, { uid: 0, stat: root() })).toMatchObject({ trusted: false, why: expect.stringContaining("root") });
