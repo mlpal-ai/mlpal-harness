@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-### Protocol 0.37.0: acceptance criteria, briefs with budgets, "Since you left" and its spoken catch-up, the apps origin (additive, 2026-12-05)
+### Protocol 0.37.0: acceptance criteria, briefs with budgets, "Since you left" and its spoken catch-up, the apps origin, HOP homes and vocabulary (additive, 2026-12-05)
 
-Items 10c (evidence tied to acceptance criteria) and 9 (mission control) of the UI roadmap, and model-written apps on
+Items 10c (evidence tied to acceptance criteria), 9 (mission control) and 12 (HOP homes) of the UI roadmap, and model-written apps on
 an origin of their own, on 0.36.0 (next/harness-2026-12-05d):
 
 - `ServerCapability` gains `criteria`. New module `criteria.ts` (light, no zod): `CriterionInput`, `CriterionWaiver`,
@@ -58,6 +58,19 @@ an origin of their own, on 0.36.0 (next/harness-2026-12-05d):
   words as caption `sentences`, at most `SPOKEN_CATCHUP_MAX_CHARS`, and an audio id); `GET voice-catchup/<id>` serves
   the audio with byte ranges, kept `SPOKEN_CATCHUP_TTL_S`. Refusals are `SpokenCatchupFailure` with a
   `SpokenCatchupErrorCode` whose HTTP status matches it.
+- HOP-declared homes and vocabulary (W5-H, item 12, additive in `home-authoring.ts`):
+  - hop.yaml `ui`: a home block's `size` (`half` | `full`; absent: `defaultBlockSize(kind)`, a table half, else full); a
+    block fed by one read-only MCP tool call (`tool: {server, name, args?}`, of a server `requires.mcp` lists) instead of
+    a script, answering the same `{kind, spec, fallback, as_of?}`; and `vocabulary` (`object` and `run` as `{one, many}`,
+    `verbs.start`, `verbs.ask`). Load errors name the field.
+  - Types: `HomeBlockSize`, `HOME_BLOCK_SIZES`, `defaultBlockSize`, `HomeToolView`, `HopNoun`, `HopVocabulary`,
+    `VOCABULARY_LIMITS`. `HopUiView` gains `vocabulary` and per block `size` / `tool` (`script` is then absent);
+    `HomeBlock` gains `size`; `HomeView` gains `vocabulary`; `HomeRefreshError` gains `tool_error`.
+  - `HomeOverlay.sizes` (the person's size per block id), checked by `checkHomeOverlay`: resizing is arranging (needs
+    `allow: order`), and a locked block keeps its author's size. `ServerCapability` gains `home_sizes`: a client writes
+    `sizes` only to a serve that lists it.
+  - Engine: `createHomeToolRunner` / `homeRunner` / `hopMarksReadOnly` (display/home-tool.ts), `HomeResolver.settled`,
+    `McpManager.toolReadOnly`.
 - Consumers (yodex serve, the web UI) pin 0.37.0; an older client ignores each one.
 
 ### Protocol 0.36.0: standing allows (additive, 2026-12-05)
