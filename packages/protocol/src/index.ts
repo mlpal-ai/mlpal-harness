@@ -15,5 +15,6 @@ export * from "./approval.js";
 export * from "./memory.js";
 export * from "./session-search.js";
 export * from "./voice-input.js";
+export * from "./spoken-catchup.js";
 export * from "./ui-state.js";
 export * from "./apps.js";
