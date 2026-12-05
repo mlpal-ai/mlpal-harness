@@ -12,6 +12,8 @@ import type { MemoryClientMessage, MemoryErrorCode, MemoryServerMessage } from "
 import type { UiStateClientMessage, UiStateErrorCode, UiStateServerMessage } from "./ui-state.js";
 import type { Usage } from "./usage.js";
 import type { AppCallMessage, AppCallResultMessage } from "./apps.js";
+import type { BriefErrorCode, BudgetFrame, BudgetResponseMessage, BudgetView, RunBrief } from "./briefs.js";
+import type { CatchUpErrorCode, CatchUpFrame, CatchUpRequest } from "./catch-up.js";
 
 /**
  * The wire protocol between a yodex frontend (web, VS Code, the workspace UI, a remote CLI) and
@@ -66,6 +68,8 @@ export interface SessionSummary {
   /** 0.31.0: when the server last relayed an event of this session's live run, a sub-agent's counting for its parent
    *  (ISO 8601). Present on live sessions only; it tells a quiet run from a working one to a client not attached to it. */
   lastEventAt?: string;
+  /** 0.37.0 (capability "briefs", briefs.ts): the session's budget, when a run gave it a brief. */
+  budget?: BudgetView;
 }
 
 /** 0.26.5 (capability "incognito"): a session's memory, fixed when the session is created. `on`: the engine reads and
@@ -124,6 +128,8 @@ export type ServerCapability =
   | "session_canvas" // 0.34.0 (ui-state.ts): get_canvas / set_canvas, what a person chose about a session's canvas, kept beside it
   | "home_overlay" // 0.34.0 (ui-state.ts): get_home_overlay / set_home_overlay, the person's own layer over a HOP's home
   | "standing_allows" // 0.36.0 (approval.ts): list_allows / revoke_allow, the allows a person gave that still answer asks; a workspace's own serve only
+  | "briefs" // 0.37.0 (briefs.ts): run.brief, `budget` frames, budget_response, SessionSummary.budget; the engine pauses a run at its limits
+  | "catch_up" // 0.37.0 (catch-up.ts): catch_up → the "Since you left" summary of a session since the person's last look
   | "attachment_files"; // 0.29.0: run.blocks' inline images and PDFs are kept in the workspace's uploads/ and the history carries an upload reference (content.ts uploadSourceSchema); the bytes are at attachments/<sha256> beside the page, behind the same cookie
 
 /** 0.22.0: a schedule as a client writes it (SCHEDULES-WIRE.md §1). `cadence`: `every <dur>` | `daily@HH:MM` | a
@@ -580,6 +586,9 @@ export type ClientMessage =
        *  never has (a page from before 0.29.0), each reference is a text block naming the file, so its turn still
        *  shows the person's words. */
       attachmentFiles?: true;
+      /** 0.37.0 (capability "briefs", briefs.ts): the goal and limits the engine holds the session to from this run on;
+       *  replaces the session's brief. One that is not well formed is refused `brief_invalid`; nothing runs. */
+      brief?: RunBrief;
     }
   /** Steer a session. yodex/2 (capability "mail"): `requestId` is echoed on the send_result. */
   | { type: "send"; requestId?: string; sessionId: string; text: string }
@@ -671,7 +680,11 @@ export type ClientMessage =
   /** W3-C (capabilities "session_canvas", "home_overlay"): ui-state.ts. */
   | UiStateClientMessage
   /** (capability "apps") apps.ts. */
-  | AppCallMessage;
+  | AppCallMessage
+  /** 0.37.0 (capability "briefs") briefs.ts. */
+  | BudgetResponseMessage
+  /** 0.37.0 (capability "catch_up") catch-up.ts. */
+  | CatchUpRequest;
 
 export type ServerMessage =
   | {
@@ -826,6 +839,10 @@ export type ServerMessage =
   | UiStateServerMessage
   /** (capability "apps") apps.ts. */
   | AppCallResultMessage
+  /** 0.37.0 (capability "briefs") briefs.ts. */
+  | BudgetFrame
+  /** 0.37.0 (capability "catch_up") catch-up.ts. */
+  | CatchUpFrame
   | {
       type: "error";
       message: string;
@@ -881,7 +898,11 @@ export type ErrorCode =
   /** W3-C (capabilities "session_canvas", "home_overlay"): ui-state.ts. */
   | UiStateErrorCode
   /** 0.36.0 (capability "standing_allows"): approval.ts. */
-  | StandingAllowRefusal;
+  | StandingAllowRefusal
+  /** 0.37.0 (capability "briefs"): briefs.ts. */
+  | BriefErrorCode
+  /** 0.37.0 (capability "catch_up"): catch-up.ts. */
+  | CatchUpErrorCode;
 
 /** P2 1.1 (capability "queue"): the run was queued on the session's inbox behind another holder's turn. `position` is
  *  the store's (1 = next to run; answers to open asks go first), null when the item no longer waits (a replay of one

@@ -113,9 +113,10 @@ export interface ResultEvent {
   uuid?: string;
   /** `needs_approval` (HOP §10): the run parked at the safety approval edge and stopped, waiting
    *  for a human — distinct from a user-initiated `cancelled`. */
-  subtype: "success" | "error" | "max_turns" | "cancelled" | "needs_approval" | "interrupted";
+  subtype: "success" | "error" | "max_turns" | "cancelled" | "needs_approval" | "interrupted" | "budget_paused";
   /** On `error`: a human-readable cause when the loop knows one (a hook rejected the prompt).
-   *  On `interrupted` (0.21.0, written by the host at startup for a run a restart killed): why. */
+   *  On `interrupted` (0.21.0, written by the host at startup for a run a restart killed): why.
+   *  On `budget_paused` (0.37.0, briefs.ts): the limits reached, "Budget reached: $10.20 of $10.00". */
   reason?: string;
   /** 0.20.5: on `error`, the typed refusal when the gateway or a chooser refused the model. */
   refusal?: ModelRefusal;
