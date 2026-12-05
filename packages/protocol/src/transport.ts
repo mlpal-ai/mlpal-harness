@@ -136,6 +136,7 @@ export type ServerCapability =
   | "criteria" // 0.37.0 (criteria.ts): run.criteria and run.waive, the engine's Criteria tool, permission_request.criterion, SessionSummary.criteria
   | "briefs" // 0.37.0 (briefs.ts): run.brief, `budget` frames, budget_response, SessionSummary.budget; the engine pauses a run at its limits
   | "catch_up" // 0.37.0 (catch-up.ts): catch_up → the "Since you left" summary of a session since the person's last look
+  | "spoken_catchup" // 0.37.0: POST voice-catchup beside the page, behind the same cookie: a session's or the inbox's catch-up as words, then GET voice-catchup/<id> their audio, made with the serve's own credential (spoken-catchup.ts)
   | "attachment_files"; // 0.29.0: run.blocks' inline images and PDFs are kept in the workspace's uploads/ and the history carries an upload reference (content.ts uploadSourceSchema); the bytes are at attachments/<sha256> beside the page, behind the same cookie
 
 /** 0.22.0: a schedule as a client writes it (SCHEDULES-WIRE.md §1). `cadence`: `every <dur>` | `daily@HH:MM` | a
