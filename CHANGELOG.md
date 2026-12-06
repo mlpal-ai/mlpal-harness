@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+### Protocol 0.38.0: a model switch says its family and its end; another family only on a clear, hard failure (2026-12-06)
+
+The fallback rule: a switch to a model of another family happens only on a clear, hard failure of the main model, never
+because it is slow, and the person sees it. Additive on the wire, but the meaning of `model_fallback` changes from one
+record per call to one per switch: ship the engine, the host and the clients together.
+
+- `ModelFallbackEvent` gains `family?: ModelFamilyChange` (`cross` when the model answering before the switch or after
+  it is of another family than the model asked for), `restored?: true` (the model asked for answered again; `from` is
+  the fallback, `code` `restored`) and `childSessionId?` (a sub-agent's cross-family switch, recorded in the parent's
+  transcript too, in place of the forwarded `subagent_event`, so the parent's view keeps it after a reload).
+- Engine: `gatewayFailureClass(err)` (`outage` | `unavailable` | `upstream` | `slow` | `throttled` | `network` |
+  `request` | `policy` | `spend` | `cancelled`), `isHardFailure`, and `modelFamily` / `sameFamily` (Bedrock
+  `<region>.<vendor>.` spellings read as the vendor) in `gateway/client.ts`. The failover ladder takes a rung of another
+  family only after a hard failure of the main model: a 5xx answer (but 504) or a stream `overloaded_error` after the
+  retries, or a model the gateway does not serve (`model_not_found`, `model_unavailable`; not retried). A withheld rung
+  is counted (`gateway.failover_withheld`) and logged. Same-family rungs keep the old rule (any retryable failure).
+- Trade-off: the gateway opens its stream before the provider answers, so a provider that stalls or times out arrives as
+  a generic stream `api_error`. That class (`upstream`) never switches families: it may be slowness. A real outage that
+  shows only mid-stream therefore fails the call visibly (after the same family is tried) instead of switching. A typed
+  stream `timeout_error`, and a 504 (`timeout_error` on the request), are `slow`.
+- The client owns every switch: a request never carries a fallback list for the gateway to act on, and an answer the
+  gateway serves from another model (`message_start.model`) is recorded like any switch (`gateway_swap`, with its family).
+- `AgentSession` keeps, per model asked for, which fallback answers for it (read back from the transcript in a new
+  process; an unreadable transcript is logged and only costs that memory) and records a switch only when that changes;
+  `agent.model_fallbacks` (tagged `family`) still counts every call a fallback serves, `agent.model_restored` counts
+  returns; the log line and the events channel's `model.fallback` carry `direction` (`away` | `back`), `from`, `to`,
+  `code`, `family`.
+
 ### Protocol 0.37.0: acceptance criteria, briefs with budgets, "Since you left" and its spoken catch-up, the apps origin, HOP homes and vocabulary (additive, 2026-12-05)
 
 Items 10c (evidence tied to acceptance criteria), 9 (mission control) and 12 (HOP homes) of the UI roadmap, and model-written apps on

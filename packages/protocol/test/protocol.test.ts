@@ -46,6 +46,7 @@ import {
   type WithdrawnFrame,
   type HopView,
   type ModelFallbackEvent,
+  type ModelFamilyChange,
   type BudgetSubject,
   type ModelRefusal,
   type SpendCode,
@@ -645,11 +646,23 @@ describe("0.36.0 (standing allows: list and revoke what a person allowed; additi
   });
 });
 
-describe("0.37.0 (acceptance criteria: run.criteria, run.waive, the criteria kind; additive)", () => {
+describe("0.38.0 (a model switch says its family and its end; additive)", () => {
   test("version", () => {
-    expect(HARNESS_PROTOCOL_VERSION).toBe("0.37.0");
-    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.37.0");
+    expect(HARNESS_PROTOCOL_VERSION).toBe("0.38.0");
+    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.38.0");
   });
+
+  test("a cross-family switch and the main model's return are persisted model_fallback events that survive the wire", () => {
+    const away: ModelFallbackEvent = { type: "model_fallback", from: "claude-opus-5-5", to: "gpt-6.2-sol", reason: "gateway 503 overloaded_error", code: "http_5xx", family: "cross", ts: "t" };
+    const back: ModelFallbackEvent = { type: "model_fallback", from: "gpt-6.2-sol", to: "claude-opus-5-5", reason: "", code: "restored", family: "cross", restored: true, ts: "t" };
+    const change: ModelFamilyChange[] = ["same", "cross"];
+    expect([isPersisted(away), isPersisted(back)]).toEqual([true, true]);
+    expect(JSON.parse(JSON.stringify([away, back]))).toEqual([away, back]);
+    expect(change).toHaveLength(2);
+  });
+});
+
+describe("0.37.0 (acceptance criteria: run.criteria, run.waive, the criteria kind; additive)", () => {
 
   test("a run carries criteria and waivers; an ask names the criterion it serves; a row counts them; each survives the wire", () => {
     const capability: ServerCapability = "criteria";

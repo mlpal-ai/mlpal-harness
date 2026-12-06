@@ -1,9 +1,10 @@
-import { isPersisted, type SubagentEvent, type SubagentStreamEvent } from "@mlpal/harness-protocol";
+import { isPersisted, type ModelFallbackEvent, type SubagentEvent, type SubagentStreamEvent } from "@mlpal/harness-protocol";
 import type { Store } from "../store/types";
 
 /** An event a tool raises on its session's stream from outside the loop's own flow: today the
- *  Agent tool's sub-agent lifecycle and the child's forwarded events. */
-export type SideEvent = SubagentEvent | SubagentStreamEvent;
+ *  Agent tool's sub-agent lifecycle, the child's forwarded events, and (0.38.0) a child's switch to another model
+ *  family, recorded in the parent too (`ModelFallbackEvent.childSessionId`). */
+export type SideEvent = SubagentEvent | SubagentStreamEvent | ModelFallbackEvent;
 
 type Listener = (e: SideEvent) => void;
 type IdleListener = (sessionId: string, e: SideEvent & { uuid?: string }) => void;
@@ -52,7 +53,7 @@ export class SessionEventBus {
       let out: SideEvent & { uuid?: string } = e;
       if (isPersisted(e)) {
         const head = await this.store.conversation.head(sessionId);
-        const entry = await this.store.conversation.append(sessionId, e as SubagentEvent, head);
+        const entry = await this.store.conversation.append(sessionId, e as SubagentEvent | ModelFallbackEvent, head);
         await this.store.registry.patchSession(sessionId, { head: entry.uuid }).catch(() => undefined);
         out = { ...e, uuid: entry.uuid };
       }

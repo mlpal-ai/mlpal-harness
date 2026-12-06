@@ -298,7 +298,9 @@ export interface CompactEvent {
 
 /** D-53: the call is served by another model than the one it named: a client failover to the next fallback, or the
  *  gateway answering with another model. Persisted and emitted when it happens, before that model's first delta, so
- *  the transcript, the status and telemetry name the model actually used even if the answer is cancelled. */
+ *  the transcript, the status and telemetry name the model actually used even if the answer is cancelled. Since
+ *  0.38.0 once per switch (and once when the main model answers again, `restored`), not once per call: each
+ *  `assistant` event names the model that answered it. */
 export interface ModelFallbackEvent {
   type: "model_fallback";
   uuid?: string;
@@ -309,10 +311,27 @@ export interface ModelFallbackEvent {
   /** Why `from` was left, from machine fields only (status, error type and code; never provider text), bounded. */
   reason: string;
   /** Low-cardinality: `http_5xx`, `http_<status>`, `timeout`, `network`, `stream`, `model_refused` (a fallback rung
-   *  the policy refused), `gateway_swap` (the gateway answered with another model). */
+   *  the policy refused), `gateway_swap` (the gateway answered with another model), `restored` (0.38.0). */
   code: string;
+  /** 0.38.0: whether `to` is of another model family (Anthropic, OpenAI, Google, ...) than the model that was answering
+   *  before it: the main model, or on a restore the fallback. A switch to another family happens only on a hard
+   *  provider failure of the main model, never because it was slow, and a client shows it to the person; a same-family
+   *  switch may stay a detail. Absent on events written before 0.38.0. */
+  family?: ModelFamilyChange;
+  /** 0.38.0: the main model answered again after a fallback: `from` is the fallback that had been answering, `to` the
+   *  main model, `code` `restored`. Since 0.38.0 a switch is recorded once, when it happens, not on every call it
+   *  serves; this closes it. */
+  restored?: true;
+  /** 0.38.0: a sub-agent's switch to another family (or its return), recorded in the parent's transcript too, so the
+   *  parent's view still says it after a reload: the child's session id. `from` and `to` are the child's models. Once
+   *  per switch across the parent's children. The child's own event is still forwarded (`subagent_event`) for the
+   *  child's view; a client says the parent's record in the parent, not the forwarded copy. */
+  childSessionId?: string;
   ts: string;
 }
+
+/** 0.38.0: see `ModelFallbackEvent.family`. */
+export type ModelFamilyChange = "same" | "cross";
 
 /** Persisted + rendered. */
 export type SDKMessage =

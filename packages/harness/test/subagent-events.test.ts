@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { EngineEvent, SubagentEvent, SubagentStreamEvent } from "@mlpal/harness-protocol";
-import { SessionEventBus, SideQueue } from "../src/events/session-bus";
+import { SessionEventBus, type SideEvent, SideQueue } from "../src/events/session-bus";
 import { GatewayError, type ModelClient, type ModelRequest, type ModelResult } from "../src/gateway/client";
 import { AgentSession } from "../src/loop/agent";
 import { loadMessages } from "../src/loop/messages";
@@ -126,7 +126,7 @@ describe("sub-agent events on the parent stream", () => {
     const { run } = fakeRunner({ childId: "child-bg", hold });
     const tools = new ToolRegistry();
     tools.register(createTaskTool(run, [], bg));
-    const idle: Array<{ sessionId: string; e: SubagentEvent | SubagentStreamEvent }> = [];
+    const idle: Array<{ sessionId: string; e: SideEvent }> = [];
     bus.onIdle((sessionId, e) => idle.push({ sessionId, e }));
 
     const events = await collect(session(store, new ScriptedModel([agentCall({ description: "bg child", prompt: "later", run_in_background: true }), textDone("started")]), tools, { events: bus }));
@@ -181,7 +181,7 @@ describe("sub-agent events on the parent stream", () => {
     };
     const tools = new ToolRegistry();
     tools.register(createTaskTool(run, [], bg));
-    const idle: Array<SubagentEvent | SubagentStreamEvent> = [];
+    const idle: Array<SideEvent> = [];
     bus.onIdle((_sid, e) => idle.push(e));
 
     const events = await collect(session(store, new ScriptedModel([agentCall({ description: "bg child", prompt: "later", run_in_background: true }), textDone("started")]), tools, { events: bus }));

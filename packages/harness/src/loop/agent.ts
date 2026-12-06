@@ -6,6 +6,7 @@ import {
   type AssistantEvent,
   type Author,
   type ModelFallbackEvent,
+  type ModelFamilyChange,
   type ContentBlock,
   criteriaCounts,
   type CriteriaCounts,
@@ -45,7 +46,7 @@ import type { HookEngine } from "../hooks/engine";
 import type { HookContext, HookNoVerdict, HookResult, SessionEndInput } from "../hooks/types";
 import { classifyStartRung } from "../routing/classifier";
 import type { ModelRouter } from "../routing/router";
-import { chargedUsage, GatewayError, type ModelClient, type ModelResult, SIDE_CALL_EFFORT } from "../gateway/client";
+import { chargedUsage, GatewayError, type ModelClient, type ModelResult, sameFamily, sameModel, SIDE_CALL_EFFORT } from "../gateway/client";
 import { budgetRefusal, ModelAccessError, modelRefusal, spendRefusal } from "../profile/model-policy";
 import { type Logger, silentLogger } from "../obs/logger";
 import { type RunStamp, type StampConfig, stampFields } from "../telemetry/stamp";
@@ -746,8 +747,27 @@ function gatewayRefusal(e: unknown, activeModel: string, stampHop: string | unde
   return refusal;
 }
 
-function fallbackEvent(from: string, to: string, code: string, reason: string): ModelFallbackEvent {
-  return { type: "model_fallback", from, to, code: code.slice(0, 32), reason: redactText(reason).slice(0, 160), ts: now() };
+/** Another family than the main model's answers after the switch, or answered before it: the person is told. */
+function familyChange(main: string, before: string, after: string): ModelFamilyChange {
+  return sameFamily(main, before) && sameFamily(main, after) ? "same" : "cross";
+}
+
+function fallbackEvent(from: string, to: string, code: string, reason: string, before: string): ModelFallbackEvent {
+  return { type: "model_fallback", from, to, code: code.slice(0, 32), reason: redactText(reason).slice(0, 160), family: familyChange(from, before, to), ts: now() };
+}
+
+/** Which fallback was answering for each model asked for when the transcript was written: a switch names the model
+ *  asked for in `from`, a return (0.38.0 `restored`) in `to`. A sub-agent's record (`childSessionId`) is the child's. */
+export function servingFromHistory(entries: readonly ConversationEntry[]): Map<string, string> {
+  const serving = new Map<string, string>();
+  for (const e of entries) {
+    const p = e.payload;
+    if (p.type !== "model_fallback" || p.childSessionId) continue;
+    if (p.restored) {
+      for (const asked of [...serving.keys()]) if (sameModel(asked, p.to)) serving.delete(asked);
+    } else serving.set(p.from, p.to);
+  }
+  return serving;
 }
 
 export class AgentSession {
@@ -773,6 +793,10 @@ export class AgentSession {
   private readonly displayPolicy: DisplayPolicy | null;
   /** 0.37.0: the Criteria tool, on a session with acceptance criteria. */
   private criteriaTool: CriteriaTool | null = null;
+  /** 0.38.0: per model asked for, the fallback answering for it while it fails, so a switch is said once when it
+   *  happens and once when the model asked for answers again, not on every call. `undefined` until read back from the
+   *  transcript (a session continued in a new process keeps its state). */
+  private serving: Map<string, string> | undefined;
 
   constructor(private readonly cfg: AgentConfig) {
     this.maxTokens = cfg.maxTokens ?? 8192;
@@ -923,11 +947,11 @@ export class AgentSession {
     else this.side.push(e);
   }
 
-  /** Yield side events on the stream; the persisted ones (a sub-agent's start and end) join the
-   *  conversation's parent chain and carry their uuid. Returns the new chain head. */
+  /** Yield side events on the stream; the persisted ones (a sub-agent's start and end, a child's switch to another
+   *  model family) join the conversation's parent chain and carry their uuid. Returns the new chain head. */
   private async *flushSide(events: Iterable<SideEvent>, parent: string | null): AsyncGenerator<EngineEvent, string | null, void> {
     for (const e of events) {
-      if (e.type === "subagent" && isPersisted(e)) {
+      if ((e.type === "subagent" || e.type === "model_fallback") && isPersisted(e)) {
         parent = (await this.store.conversation.append(this.cfg.sessionId, e, parent)).uuid;
         yield { ...e, uuid: parent };
       } else {
@@ -1359,10 +1383,12 @@ export class AgentSession {
                 // D-53 review I1: said when it happens, before the new model's first delta, and persisted at once, so a
                 // cancel or a failed fallback stream still leaves the record
                 announced = true;
-                const fb = fallbackEvent(step.value.from, step.value.to, step.value.code, step.value.reason);
-                parent = (await this.store.conversation.append(cfg.sessionId, fb, parent)).uuid;
-                await this.noteFallback(fb, callId, log);
-                yield { ...fb, uuid: parent };
+                const fb = await this.switchTo(activeModel, step.value.to, step.value.code, step.value.reason, log);
+                if (fb) {
+                  parent = (await this.store.conversation.append(cfg.sessionId, fb, parent)).uuid;
+                  await this.noteSwitch(fb, callId, log);
+                  yield { ...fb, uuid: parent };
+                }
                 continue;
               }
               yield step.value;
@@ -1370,11 +1396,17 @@ export class AgentSession {
           } finally {
             if (!finished) await gen.return?.(undefined as never).catch(() => {});
           }
-          // a model client that reports a fallback only on its result (no switch announced): said now, before the answer
-          if (result!.fallback && !announced) {
-            const fb = fallbackEvent(result!.fallback.from, result!.model, result!.fallback.code, result!.fallback.reason);
+          // a model client that reports a fallback only on its result (no switch announced): said now, before the answer;
+          // the main model answering after a fallback is said the same way (0.38.0)
+          const fb =
+            result!.fallback && !announced
+              ? await this.switchTo(activeModel, result!.model, result!.fallback.code, result!.fallback.reason, log)
+              : !result!.fallback && !announced
+                ? await this.restoredTo(activeModel, log)
+                : undefined;
+          if (fb) {
             parent = (await this.store.conversation.append(cfg.sessionId, fb, parent)).uuid;
-            await this.noteFallback(fb, callId, log);
+            await this.noteSwitch(fb, callId, log);
             yield { ...fb, uuid: parent };
           }
         }
@@ -2723,11 +2755,50 @@ export class AgentSession {
     return { ...stampFields(this.stamp()), seq: ++this.seq };
   }
 
-  /** D-53: a call served by another model, in the run log, the events channel and a metric. */
-  private async noteFallback(fb: ModelFallbackEvent, callId: string, log: { warn: (m: string, f?: Record<string, unknown>) => void }): Promise<void> {
-    log.warn("model fallback: the call is served by another model", { from: fb.from, to: fb.to, code: fb.code, reason: fb.reason });
-    (this.cfg.metrics ?? noopMetrics).increment("agent.model_fallbacks", 1, { from: fb.from, to: fb.to, code: fb.code });
-    await this.event("model.fallback", { callId, from: fb.from, to: fb.to, code: fb.code, reason: fb.reason });
+  /** The fallback answering for `asked` as the session last recorded it, or undefined when `asked` itself answers. */
+  private async servingFor(asked: string, log: Logger): Promise<string | undefined> {
+    if (!this.serving) {
+      try {
+        this.serving = servingFromHistory(effectiveEntries(await this.store.conversation.read(this.cfg.sessionId)));
+      } catch (e) {
+        // the call itself succeeded: an unreadable transcript only costs the once-per-switch memory (said, not hidden)
+        log.warn("model switch state not read back from the transcript; recording switches afresh", { error: String(e) });
+        this.serving = new Map();
+      }
+    }
+    for (const [model, fallback] of this.serving) if (sameModel(model, asked)) return fallback;
+    return undefined;
+  }
+
+  /**
+   * D-53 + 0.38.0: a call that asked for `asked` is answered by `to`. Counted on every call; recorded only when it
+   * changes which model answers for `asked` (the first call a fallback serves, or another fallback), so an outage is one
+   * record, not one per call.
+   */
+  private async switchTo(asked: string, to: string, code: string, reason: string, log: Logger): Promise<ModelFallbackEvent | undefined> {
+    const before = await this.servingFor(asked, log);
+    const fb = fallbackEvent(asked, to, code, reason, before ?? asked);
+    (this.cfg.metrics ?? noopMetrics).increment("agent.model_fallbacks", 1, { from: asked, to, code: fb.code, family: fb.family! });
+    if (before !== undefined && sameModel(before, to)) return undefined;
+    this.serving!.set(asked, to);
+    return fb;
+  }
+
+  /** 0.38.0: `asked` answered its own call; when a fallback had been answering for it, that is recorded once. */
+  private async restoredTo(asked: string, log: Logger): Promise<ModelFallbackEvent | undefined> {
+    const before = await this.servingFor(asked, log);
+    if (before === undefined) return undefined;
+    for (const model of [...this.serving!.keys()]) if (sameModel(model, asked)) this.serving!.delete(model);
+    (this.cfg.metrics ?? noopMetrics).increment("agent.model_restored", 1, { model: asked });
+    return { type: "model_fallback", from: before, to: asked, reason: "", code: "restored", family: familyChange(asked, before, asked), restored: true, ts: now() };
+  }
+
+  /** D-53: a switch of the answering model (or the main model's return), in the run log and the events channel, with
+   *  stable fields. */
+  private async noteSwitch(fb: ModelFallbackEvent, callId: string, log: { warn: (m: string, f?: Record<string, unknown>) => void }): Promise<void> {
+    const fields = { direction: fb.restored ? "back" : "away", from: fb.from, to: fb.to, code: fb.code, family: fb.family };
+    log.warn(fb.restored ? "model switch: the main model answers again" : "model switch: another model answers for the main model", { ...fields, reason: fb.reason });
+    await this.event("model.fallback", { callId, ...fields, reason: fb.reason });
   }
 
   /** One record in the session's events channel: what the harness did, stamped. Never content. */

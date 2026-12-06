@@ -128,7 +128,8 @@ export interface ModelRequest {
   /**
    * Ordered same-tier fallback models. If the primary `model` fails transiently *before* emitting
    * any content, the stream fails over to the next one instead of erroring — same-tier resilience
-   * from the catalog. Never used once content has been emitted (that would duplicate output).
+   * from the catalog. Never used once content has been emitted (that would duplicate output). A model of another
+   * family than `model` is tried only after a hard failure of `model` (`isHardFailure`), never because it was slow.
    */
   fallbackModels?: string[];
   /** D-53 `model.fallback: deny`: an answer from another model than the one named fails the call (with no
@@ -275,6 +276,96 @@ export function sameModel(requested: string, served: string): boolean {
   const r = canonicalModelId(requested);
   const s = canonicalModelId(served);
   return r === s || (!DATED.test(r) && s.replace(DATED, "") === r);
+}
+
+/** Model families (0.38.0): who makes a model, read from its id. A switch within a family keeps the HOP's prompt and
+ *  tool conventions; a switch across families is what the person must see (the fallback rule, 6 Dec 2026). */
+const FAMILY_PREFIXES: ReadonlyArray<[RegExp, string]> = [
+  [/^(?:claude|opus|sonnet|haiku|fable)(?:-|$)/, "anthropic"],
+  [/^(?:gpt|chatgpt|codex|o\d)(?:-|$|\.)/, "openai"],
+  [/^(?:gemini|gemma)(?:-|$)/, "google"],
+  [/^llama/, "meta"],
+  [/^(?:mistral|mixtral|codestral|ministral|pixtral)/, "mistral"],
+  [/^(?:nova|titan)(?:-|$)/, "amazon"],
+  [/^command(?:-|$)/, "cohere"],
+];
+
+/** A backend's spelling `<region>.<vendor>.<model>` (Bedrock: `us.meta.llama…`, `us.deepseek.r1-v1:0`,
+ *  `global.moonshotai.kimi-k2…`): the vendor is the family, named or not. */
+const REGION_VENDOR = /^(?:us|eu|apac|ap|ca|sa|global|us-gov)\.([a-z][a-z0-9-]*)\.[a-z0-9]/;
+/** `<vendor>.<model>` without a region (`amazon.nova-pro-v1:0`): a known vendor only, so a dotted version such as
+ *  `qwen3.5-max` is not read as a vendor. */
+const BARE_VENDOR = /^([a-z][a-z0-9]*)\.[a-z]/;
+const VENDOR_FAMILY: Readonly<Record<string, string | undefined>> = { anthropic: "anthropic", openai: "openai", google: "google", meta: "meta", mistral: "mistral", amazon: "amazon", cohere: "cohere", deepseek: "deepseek", qwen: "qwen", ai21: "ai21", writer: "writer" };
+
+/** The family of `model` (`anthropic`, `openai`, `google`, `meta`, ..., else the id's leading word: `deepseek`, `qwen`),
+ *  or undefined for a model the gateway resolves itself (`mlpal*`, a person's own `user/…`): which family answers is
+ *  then unknown, so it never counts as the same family. */
+export function modelFamily(model: string): string | undefined {
+  if (resolvedByGateway(model)) return undefined;
+  const id = canonicalModelId(model);
+  const regional = id.match(REGION_VENDOR)?.[1];
+  if (regional) return VENDOR_FAMILY[regional] ?? regional;
+  const vendor = VENDOR_FAMILY[id.match(BARE_VENDOR)?.[1] ?? ""];
+  if (vendor) return vendor;
+  for (const [prefix, family] of FAMILY_PREFIXES) if (prefix.test(id)) return family;
+  return id.match(/^[a-z]+/)?.[0];
+}
+
+/** Both models are of one known family. */
+export function sameFamily(a: string, b: string): boolean {
+  const fa = modelFamily(a);
+  return fa !== undefined && fa === modelFamily(b);
+}
+
+/**
+ * Why a call failed, as the failover reads it (the fallback rule, 6 Dec 2026: a switch to another model family happens
+ * only on a clear, hard failure of the main model, never because it is slow). Only `outage` and `unavailable` let a call
+ * leave the main model's family; a same-family alternate is still tried on any retryable failure.
+ *
+ * - `outage`: a 5xx answer to the request other than 504 (500, 502, 503, 529), after the retries, or a stream error
+ *   event `overloaded_error`. The provider is failing this model.
+ * - `unavailable`: the gateway does not serve the model (404 `model_not_found`, `model_unavailable`). Not retried.
+ * - `upstream`: any other error event in the stream (a generic `api_error`). The gateway opens the stream before the
+ *   provider answers, so a provider that times out or stalls arrives as one of these; it may be slowness, so it never
+ *   switches families. It fails visibly once the same family is exhausted (the trade-off: a real outage that only shows
+ *   mid-stream ends the call instead of switching).
+ * - `slow`: the client's timeout, 408, 504, a stream `timeout_error`. Waiting longer is the remedy, not another family.
+ * - `throttled`: 429 or a stream `rate_limit_error`. Capacity with a retry-after, the commonest path to silent drift.
+ * - `network`: the link between this client and the gateway; another model would cross the same link.
+ * - `request`: any other 4xx (400, 409, 413 too long, an unknown path): another model gets the same request. Only a
+ *   retryable one (409) is retried, and fails over within the family.
+ * - `policy`, `spend`, `cancelled`: typed refusals and a cancel; never failed over (unchanged).
+ */
+export type GatewayFailureClass = "outage" | "unavailable" | "upstream" | "slow" | "throttled" | "network" | "request" | "policy" | "spend" | "cancelled";
+
+/** The gateway's codes for a model it does not serve here. */
+const UNAVAILABLE_CODES: ReadonlySet<string> = new Set(["model_not_found", "model_unavailable"]);
+
+export function gatewayFailureClass(err: GatewayError): GatewayFailureClass {
+  if (err.kind === "cancelled") return "cancelled";
+  if (err.spendCode) return "spend";
+  if (err.modelAccessDenied || err.code === "fallback_denied") return "policy";
+  if (err.code !== undefined && UNAVAILABLE_CODES.has(err.code)) return "unavailable";
+  if (err.kind === "timeout") return "slow";
+  if (err.kind === "network") return "network";
+  if (err.kind === "stream") {
+    if (err.errorType === "overloaded_error") return "outage";
+    if (err.errorType === "timeout_error") return "slow";
+    if (err.errorType === "rate_limit_error") return "throttled";
+    if (err.errorType === "invalid_request_error" || err.errorType === "request_too_large") return "request";
+    return "upstream";
+  }
+  if (err.status === 408 || err.status === 504) return "slow";
+  if (err.status === 429) return "throttled";
+  if (err.status >= 500 && err.status < 600) return "outage";
+  return "request";
+}
+
+/** A failure that lets the call leave the main model's family. */
+export function isHardFailure(err: GatewayError): boolean {
+  const c = gatewayFailureClass(err);
+  return c === "outage" || c === "unavailable";
 }
 
 /** D-53: the call is about to be served by a model other than the one it named — announced when it happens, before
@@ -507,6 +598,21 @@ export class GatewayClient implements ModelClient {
     const maxStreamResume = 2;
     const sent = { requests: 0 };
     let modelIdx = 0;
+    /** The next rung after `from` this call may use. A rung of another family than the main model's is used only when
+     *  the main model's last failure was hard (`isHardFailure`, the fallback rule of 6 Dec 2026); a rung passed over is
+     *  said, never silent.
+     *  Each rung is weighed at most once: the ladder only moves forward. */
+    const nextRung = (from: number): number | undefined => {
+      const hard = primaryError !== undefined && isHardFailure(primaryError);
+      for (let j = from + 1; j < models.length; j++) {
+        const to = models[j]!;
+        if (hard || sameFamily(req.model, to)) return j;
+        const why = primaryError ? gatewayFailureClass(primaryError) : "unknown";
+        this.metrics.increment("gateway.failover_withheld", 1, { from: req.model, to, class: why });
+        this.logger.warn("cross-family fallback withheld: the main model is not down", { from: req.model, to, class: why });
+      }
+      return undefined;
+    };
     let lastSwitch: ModelSwitch | undefined;
     const announced = new Set<string>();
     let attempt = 0;
@@ -638,8 +744,9 @@ export class GatewayClient implements ModelClient {
         if (!emitted && err instanceof GatewayError && err.modelAccessDenied && modelIdx > 0) {
           this.metrics.increment("gateway.failover_refused", 1, { model });
           this.logger.warn("failover model refused by policy — skipped", { model });
-          if (modelIdx < models.length - 1) {
-            modelIdx++;
+          const next = nextRung(modelIdx);
+          if (next !== undefined) {
+            modelIdx = next;
             attempt = 0;
             lastSwitch = { type: "model_switch", from: model, to: models[modelIdx]!, code: "model_refused", reason: "the model was refused by policy" };
             announced.add(`${model}\u0000${models[modelIdx]}`);
@@ -648,19 +755,22 @@ export class GatewayClient implements ModelClient {
           }
           throw primaryError ?? err;
         }
-        if (!emitted && err instanceof GatewayError && err.retryable) {
-          if (attempt < maxStreamRetry) {
+        // A model the gateway does not serve is not retried, but it may fail over like an outage (the fallback rule).
+        const unavailable = !emitted && err instanceof GatewayError && gatewayFailureClass(err) === "unavailable";
+        if (!emitted && err instanceof GatewayError && (err.retryable || unavailable)) {
+          if (!unavailable && attempt < maxStreamRetry) {
             attempt++;
             this.logger.warn("gateway stream retry (pre-content)", { model, attempt });
             await this.sleep(backoffMs(attempt));
             continue;
           }
-          if (modelIdx < models.length - 1) {
-            if (modelIdx === 0) primaryError = err;
-            modelIdx++;
+          if (modelIdx === 0) primaryError = err;
+          const next = nextRung(modelIdx);
+          if (next !== undefined) {
+            modelIdx = next;
             attempt = 0;
             this.metrics.increment("gateway.failover", 1, { from: model, to: models[modelIdx]! });
-            this.logger.warn("gateway model failover", { from: model, to: models[modelIdx] });
+            this.logger.warn("gateway model failover", { from: model, to: models[modelIdx], class: gatewayFailureClass(err) });
             // announced now, before the next model's first delta (D-53 review I1)
             lastSwitch = { type: "model_switch", from: model, to: models[modelIdx]!, ...switchReason(err) };
             announced.add(`${model}\u0000${models[modelIdx]}`);

@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { McpAppResult } from "../display/apps";
 import type { AppToolResult } from "@mlpal/harness-protocol";
-import type { CriteriaSpec, DisplayEnvelope, ModelRefusal, SandboxRefusal, SubagentEvent, SubagentStreamEvent, ToolAskDetail, ToolResultBlocks, Usage } from "@mlpal/harness-protocol";
+import type { CriteriaSpec, DisplayEnvelope, ModelFallbackEvent, ModelRefusal, SandboxRefusal, SubagentEvent, SubagentStreamEvent, ToolAskDetail, ToolResultBlocks, Usage } from "@mlpal/harness-protocol";
 import type { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { host } from "../host";
@@ -29,7 +29,7 @@ export interface ToolContext {
   toolUseId?: string;
   /** Raise an event on the calling session's stream while this call runs (a sub-agent's
    *  lifecycle, a child's forwarded events). Absent when the host has no stream to carry it. */
-  emit?: (e: SubagentEvent | SubagentStreamEvent) => void;
+  emit?: (e: SubagentEvent | SubagentStreamEvent | ModelFallbackEvent) => void;
   /** Record what the call spends on the gateway beyond the turn's own model calls (GenerateImage's compute units), the
    *  moment the engine learns of the charge. It is durable once the promise resolves (a resumed engine counts it), and
    *  the turn's, so the session's, whatever the call does after. At most once per tool call; with `once`, at most once
