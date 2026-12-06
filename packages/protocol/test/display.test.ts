@@ -995,3 +995,14 @@ test("displayPath", () => {
   expect(displayPath([0, "a"])).toBe("[0].a");
   expect(displayPath([])).toBe("");
 });
+
+describe("Show's simulated is a plain boolean (Gemini takes only string enums)", () => {
+  test("true frames the block as simulated; false is read as absent", () => {
+    const yes = checkShowInput(show({ simulated: true }));
+    const no = checkShowInput(show({ simulated: false }));
+    expect(yes.ok && yes.show.simulated).toBe(true);
+    expect(yes.ok && yes.show.fallback).toMatch(/simulated/i);
+    expect(no.ok && "simulated" in no.show).toBe(false);
+    expect(no.ok && no.show.fallback).not.toMatch(/simulated/i);
+  });
+});

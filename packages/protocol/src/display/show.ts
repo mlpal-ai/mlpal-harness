@@ -47,7 +47,9 @@ export const showInputSchema = z
     as_of: z.string().datetime({ offset: true }).optional().describe("when the data was true, ISO 8601"),
     placement: placementSchema.optional().describe("where: the thread (default) or the canvas beside it"),
     notes: z.array(noteInputSchema).max(DISPLAY_LIMITS.notes).optional().describe("sources, assumptions and caveats, shown under the block"),
-    simulated: z.literal(true).optional().describe("true when the data is simulated or invented (simulated prices, a test run): the block is framed as simulated"),
+    // A plain boolean, not `z.literal(true)`: as JSON Schema a literal is `enum: [true]`, and a provider whose SDK takes
+    // only string enums (Gemini) refuses every request that carries the tool. `false` is read as absent.
+    simulated: z.boolean().optional().describe("true when the data is simulated or invented (simulated prices, a test run): the block is framed as simulated"),
     replaces: replacesInputSchema.optional(),
   })
   .strict();
@@ -164,7 +166,7 @@ export function checkShowInput(raw: unknown, opts: ShowCheckOptions = {}): ShowC
 /** The optional fields the input carried, beside the required ones. */
 function withOptional(input: z.infer<typeof otherFieldsSchema>, required: Pick<ValidShow, "block_id" | "kind" | "spec" | "fallback">): ValidShow {
   const { title, caption, sources, as_of, placement, notes, simulated, replaces } = input;
-  const optional = { title, caption, sources, as_of, placement, notes, simulated, replaces };
+  const optional = { title, caption, sources, as_of, placement, notes, simulated: simulated === true ? (true as const) : undefined, replaces };
   for (const k of Object.keys(optional) as Array<keyof typeof optional>) if (optional[k] === undefined) delete optional[k];
   return { ...required, ...optional };
 }

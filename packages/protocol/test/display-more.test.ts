@@ -332,8 +332,10 @@ describe("simulated", () => {
     expect(!r.ok && r.fallback?.startsWith(SIMULATED_LINE)).toBe(true);
   });
 
-  test("only true: false or a word is refused", () => {
-    expect(checkShowInput(show("matrix", MATRIX, { simulated: false }), { kinds: ALL }).ok).toBe(false);
+  test("a boolean: false is read as not simulated (the tool's schema takes any boolean, for Gemini); a word is refused", () => {
+    const no = checkShowInput(show("matrix", MATRIX, { simulated: false }), { kinds: ALL });
+    expect(no.ok && "simulated" in no.show).toBe(false);
+    expect(checkShowInput(show("matrix", MATRIX, { simulated: "yes" }), { kinds: ALL }).ok).toBe(false);
   });
 });
 
