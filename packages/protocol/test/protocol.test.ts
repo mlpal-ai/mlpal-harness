@@ -654,14 +654,14 @@ describe("0.39.0 (Keep live; trust bound to the files shown; additive)", () => {
 
   test("make_live, trust_live and their frames, a live home block and a bound trust survive the wire", () => {
     const capability: ServerCapability = "home_live";
-    const make = { type: "make_live", requestId: "r1", hop: "fab-fdc", kept_id: "k-ab12" } satisfies ClientMessage;
-    const trustLive = { type: "trust_live", requestId: "r2", hop: "fab-fdc", kept_id: "k-ab12", digest: "a".repeat(64) } satisfies ClientMessage;
-    const trust = { type: "trust_hop", requestId: "r3", hop: "fab-fdc@0.2.1", digest: "b".repeat(64) } satisfies ClientMessage;
-    const made: ServerMessage = { type: "live_made", requestId: "r1", hop: "fab-fdc", kept_id: "k-ab12", outcome: "snapshot", reason: "no_data_source", message: "Kept as a snapshot.", version: 3, overlay: null };
+    const make = { type: "make_live", requestId: "r1", hop: "acme-ops", kept_id: "k-ab12" } satisfies ClientMessage;
+    const trustLive = { type: "trust_live", requestId: "r2", hop: "acme-ops", kept_id: "k-ab12", digest: "a".repeat(64) } satisfies ClientMessage;
+    const trust = { type: "trust_hop", requestId: "r3", hop: "acme-ops@0.2.1", digest: "b".repeat(64) } satisfies ClientMessage;
+    const made: ServerMessage = { type: "live_made", requestId: "r1", hop: "acme-ops", kept_id: "k-ab12", outcome: "snapshot", reason: "no_data_source", message: "Kept as a snapshot.", version: 3, overlay: null };
     const home: ServerMessage = {
       type: "home",
       requestId: "r4",
-      hop: "fab-fdc@0.2.1",
+      hop: "acme-ops@0.2.1",
       starters: [],
       blocks: [],
       scripts: "not_trusted",
