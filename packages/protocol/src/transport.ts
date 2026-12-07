@@ -16,6 +16,7 @@ import type { CriteriaCounts, CriteriaRefusal, CriterionInput, CriterionServed, 
 import type { BriefErrorCode, BudgetFrame, BudgetResponseMessage, BudgetView, RunBrief } from "./briefs.js";
 import type { CatchUpErrorCode, CatchUpFrame, CatchUpRequest } from "./catch-up.js";
 import type { HopAvailability, HopTrustedFrame, HopTrustErrorCode, TrustHopMessage } from "./hop-install.js";
+import type { LiveClientMessage, LiveRefusal, LiveServerMessage } from "./live-blocks.js";
 
 /**
  * The wire protocol between a yodex frontend (web, VS Code, the workspace UI, a remote CLI) and
@@ -138,6 +139,7 @@ export type ServerCapability =
   | "criteria" // 0.37.0 (criteria.ts): run.criteria and run.waive, the engine's Criteria tool, permission_request.criterion, SessionSummary.criteria
   | "briefs" // 0.37.0 (briefs.ts): run.brief, `budget` frames, budget_response, SessionSummary.budget; the engine pauses a run at its limits
   | "hop_trust" // 0.37.0 (hop-install.ts): hops rows carry `unavailable`, a home `trustable`; trust_hop → hop_trusted; a workspace's own serve only
+  | "home_live" // 0.39.0 (live-blocks.ts): make_live → live_made, trust_live → live_trusted; kept[].live; HomeView.live; a workspace's own serve only
   | "catch_up" // 0.37.0 (catch-up.ts): catch_up → the "Since you left" summary of a session since the person's last look
   | "spoken_catchup" // 0.37.0: POST voice-catchup beside the page, behind the same cookie: a session's or the inbox's catch-up as words, then GET voice-catchup/<id> their audio, made with the serve's own credential (spoken-catchup.ts)
   | "attachment_files"; // 0.29.0: run.blocks' inline images and PDFs are kept in the workspace's uploads/ and the history carries an upload reference (content.ts uploadSourceSchema); the bytes are at attachments/<sha256> beside the page, behind the same cookie
@@ -703,7 +705,9 @@ export type ClientMessage =
   /** 0.37.0 (capability "catch_up") catch-up.ts. */
   | CatchUpRequest
   /** 0.37.0 (capability "hop_trust") hop-install.ts. */
-  | TrustHopMessage;
+  | TrustHopMessage
+  /** 0.39.0 (capability "home_live") live-blocks.ts. */
+  | LiveClientMessage;
 
 export type ServerMessage =
   | {
@@ -871,6 +875,8 @@ export type ServerMessage =
   | CatchUpFrame
   /** 0.37.0 (capability "hop_trust") hop-install.ts. */
   | HopTrustedFrame
+  /** 0.39.0 (capability "home_live") live-blocks.ts. */
+  | LiveServerMessage
   | {
       type: "error";
       message: string;
@@ -934,7 +940,9 @@ export type ErrorCode =
   /** 0.37.0 (capability "catch_up"): catch-up.ts. */
   | CatchUpErrorCode
   /** 0.37.0 (capability "hop_trust"): hop-install.ts. */
-  | HopTrustErrorCode;
+  | HopTrustErrorCode
+  /** 0.39.0 (capability "home_live"): live-blocks.ts. */
+  | LiveRefusal;
 
 /** P2 1.1 (capability "queue"): the run was queued on the session's inbox behind another holder's turn. `position` is
  *  the store's (1 = next to run; answers to open asks go first), null when the item no longer waits (a replay of one
@@ -1005,4 +1013,4 @@ export const CLOSE_PRINCIPAL_REFUSED = { code: 4403, reason: "principal refused"
 
 /** This package's version, sent as `ready.engine.harnessProtocol`. Kept equal to package.json
  *  (a test checks). */
-export const HARNESS_PROTOCOL_VERSION = "0.38.0";
+export const HARNESS_PROTOCOL_VERSION = "0.39.0";

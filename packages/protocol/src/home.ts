@@ -90,8 +90,11 @@ export interface HopCriteriaTask {
  * - `not_started`: it could not be started (no interpreter, the file is gone; a tool block's server is not connected
  *   or lists no such tool).
  * - `tool_error` (0.37.0, home-authoring.ts): a tool block's tool answered an error.
+ * - `trust_lost` (0.39.0): not run because what it runs changed on disk since it was trusted. An author block: the HOP's
+ *   files changed (ask `get_home` again: the home then offers the trust, hop-install.ts). A person's live block
+ *   (live-blocks.ts): its script changed; the block carries `trust_digest` for `trust_live`.
  */
-export type HomeRefreshError = "timeout" | "exit_nonzero" | "output_too_large" | "not_json" | "invalid_block" | "kind_mismatch" | "denied" | "interpreter_not_trusted" | "sandbox" | "not_started" | "tool_error";
+export type HomeRefreshError = "timeout" | "exit_nonzero" | "output_too_large" | "not_json" | "invalid_block" | "kind_mismatch" | "denied" | "interpreter_not_trusted" | "sandbox" | "not_started" | "tool_error" | "trust_lost";
 
 /**
  * One home block as the client draws it.
@@ -117,6 +120,9 @@ export interface HomeBlock {
   stale: boolean;
   display: BlockDisplay | TextDisplay | null;
   error?: HomeRefreshError;
+  /** 0.39.0: with `error: "trust_lost"` on a person's live block, the sha256 of its script as it is on disk now, for
+   *  `trust_live` (live-blocks.ts). */
+  trust_digest?: string;
 }
 
 /**
@@ -143,4 +149,7 @@ export interface HomeView extends HomeTrustOffer {
   personalise?: HomePersonalise;
   /** 0.37.0 (home-authoring.ts): the HOP's own words, when hop.yaml sets `ui.vocabulary`. */
   vocabulary?: HopVocabulary;
+  /** 0.39.0 (live-blocks.ts, capability `home_live`): the refreshes of the person's live kept blocks, `id` the kept id,
+   *  read as `blocks` are; absent when the person keeps none live. They run whether or not the HOP's own scripts do. */
+  live?: HomeBlock[];
 }

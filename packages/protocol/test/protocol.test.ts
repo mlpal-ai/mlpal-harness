@@ -646,11 +646,38 @@ describe("0.36.0 (standing allows: list and revoke what a person allowed; additi
   });
 });
 
-describe("0.38.0 (a model switch says its family and its end; additive)", () => {
+describe("0.39.0 (Keep live; trust bound to the files shown; additive)", () => {
   test("version", () => {
-    expect(HARNESS_PROTOCOL_VERSION).toBe("0.38.0");
-    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.38.0");
+    expect(HARNESS_PROTOCOL_VERSION).toBe("0.39.0");
+    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.39.0");
   });
+
+  test("make_live, trust_live and their frames, a live home block and a bound trust survive the wire", () => {
+    const capability: ServerCapability = "home_live";
+    const make = { type: "make_live", requestId: "r1", hop: "fab-fdc", kept_id: "k-ab12" } satisfies ClientMessage;
+    const trustLive = { type: "trust_live", requestId: "r2", hop: "fab-fdc", kept_id: "k-ab12", digest: "a".repeat(64) } satisfies ClientMessage;
+    const trust = { type: "trust_hop", requestId: "r3", hop: "fab-fdc@0.2.1", digest: "b".repeat(64) } satisfies ClientMessage;
+    const made: ServerMessage = { type: "live_made", requestId: "r1", hop: "fab-fdc", kept_id: "k-ab12", outcome: "snapshot", reason: "no_data_source", message: "Kept as a snapshot.", version: 3, overlay: null };
+    const home: ServerMessage = {
+      type: "home",
+      requestId: "r4",
+      hop: "fab-fdc@0.2.1",
+      starters: [],
+      blocks: [],
+      scripts: "not_trusted",
+      trustable: true,
+      trust_digest: "b".repeat(64),
+      trust_reason: "changed",
+      live: [{ id: "k-ab12", title: "Lots", as_of: null, stale: false, display: null, error: "trust_lost", trust_digest: "a".repeat(64) }],
+    };
+    const refused: ServerMessage = { type: "error", requestId: "r3", code: "hop_changed", message: "changed" };
+    const back = JSON.parse(JSON.stringify([make, trustLive, trust, made, home, refused]));
+    expect(back).toEqual([make, trustLive, trust, made, home, refused]);
+    expect(capability).toBe("home_live");
+  });
+});
+
+describe("0.38.0 (a model switch says its family and its end; additive)", () => {
 
   test("a cross-family switch and the main model's return are persisted model_fallback events that survive the wire", () => {
     const away: ModelFallbackEvent = { type: "model_fallback", from: "claude-opus-5-5", to: "gpt-6.2-sol", reason: "gateway 503 overloaded_error", code: "http_5xx", family: "cross", ts: "t" };

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checkHomeOverlay, checkSessionCanvas, displayEnvelopeSchema, type HomeOverlay, PERSONALISE_DEFAULT, showInputSchema, UI_STATE_LIMITS } from "../src/index";
+import { checkHomeOverlay, checkSessionCanvas, displayEnvelopeSchema, type HomeOverlay, liveEditFault, PERSONALISE_DEFAULT, showInputSchema, UI_STATE_LIMITS } from "../src/index";
 
 /** W3-C: the person's and the session's layers (ui-state.ts) and "this block replaces that one" (display/replace.ts). */
 
@@ -95,6 +95,25 @@ describe("checkHomeOverlay", () => {
     const fat = kept("k-fat1", { display: { ...big, spec: { tiles: [{ id: "t", label: "q".repeat(60_000), value: 1, format: "number" }] } } });
     expect(checkHomeOverlay(overlay({ kept: [fat as never] }), rules())).toMatchObject({ ok: false, code: "ui_state_too_large" });
     expect(checkHomeOverlay({ ...overlay(), order: ["x".repeat(UI_STATE_LIMITS.overlayBytes)] }, rules())).toMatchObject({ ok: false, code: "ui_state_too_large" });
+  });
+});
+
+describe("kept[].live (0.39.0, live-blocks.ts)", () => {
+  const live = { refresh: "15m", since: "2026-12-07T10:00:00Z" };
+
+  test("a kept block may carry live; a bad refresh or an extra field is refused", () => {
+    expect(checkHomeOverlay(overlay({ kept: [kept("k-ab12", { live }) as never] }), rules()).ok).toBe(true);
+    expect(checkHomeOverlay(overlay({ kept: [kept("k-ab12", { live: { ...live, refresh: "soon" } }) as never] }), rules())).toMatchObject({ ok: false, code: "ui_state_invalid" });
+    expect(checkHomeOverlay(overlay({ kept: [kept("k-ab12", { live: { ...live, script: "/etc/x" } }) as never] }), rules())).toMatchObject({ ok: false, code: "ui_state_invalid" });
+  });
+
+  test("a client keeps live as stored or drops it; it never adds or changes one", () => {
+    const stored = overlay({ kept: [kept("k-ab12", { live }) as never, kept("k-cd34") as never] });
+    expect(liveEditFault(stored, stored)).toBeNull();
+    expect(liveEditFault(stored, overlay({ kept: [kept("k-ab12") as never], order: ["k-ab12"] }))).toBeNull();
+    expect(liveEditFault(stored, overlay({ kept: [kept("k-cd34", { live }) as never] }))).toContain("kept.0.live is written by the serve");
+    expect(liveEditFault(stored, overlay({ kept: [kept("k-ab12", { live: { ...live, refresh: "5m" } }) as never] }))).not.toBeNull();
+    expect(liveEditFault(null, overlay({ kept: [kept("k-ab12", { live }) as never] }))).not.toBeNull();
   });
 });
 

@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### Protocol 0.39.0: "Keep live" home blocks; a HOP's trust is of the files the person was shown (2026-12-07)
+
+Additive. A person keeps a chart, tiles or a table from a session on a HOP's home as before (a snapshot), then asks
+the host to keep it live; and a HOP's trust names the digest of the files it is for.
+
+- `live-blocks.ts` (capability `home_live`): `make_live {hop, kept_id}` → `live_made {outcome: live | snapshot,
+  reason?, message?, version, overlay}`; `trust_live {hop, kept_id, digest}` → `live_trusted`; `LiveRefusal`
+  (`live_unavailable`, `kept_not_found`, `kind_not_live`, `source_not_found`, `no_data_source`, `generation_failed`,
+  `validation_failed`, `live_busy`); `LIVE_LIMITS` (90 s per make, 2 model attempts, 16 KiB scripts, `15m`).
+- `ui-state.ts`: `KeptBlock.live?: {refresh, since}`, written only by the host; `liveEditFault(stored, next)` refuses a
+  client that adds or changes one (dropping it turns the block back into a snapshot). Live blocks count toward the 12
+  kept; the author's 4 blocks are unchanged.
+- `home.ts`: `HomeView.live?: HomeBlock[]` (the person's live blocks, by kept id; `home_update` carries them too);
+  `HomeRefreshError` gains `trust_lost`; `HomeBlock.trust_digest?`.
+- `hop-install.ts`: the trust offer carries `trust_digest` and `trust_reason` (`new` | `changed`); `trust_hop.digest`
+  binds the trust to those files; `hop_changed` when they changed since. Hosts record the trust of a HOP at its
+  install (yodex `hop install`), so a HOP is asked about only when its files change afterwards.
+- Engine (`display/live-script.ts`): `liveSource` (the kept block in its session and the calls it was drawn from),
+  `liveScriptRequest` / `liveRepair` / `parseLiveScript` (the cheap model's brief and its answer, session data wrapped
+  as data; a script that reads no file is refused), `guardedScript` (the stored file: a CPython audit hook first,
+  which what follows cannot remove: no writes, renames or deletes, no commands, no network, the standard library only
+  and never ctypes, reads only under the workspace's roots and Python's own installation, sqlite only read-only; a
+  refused act exits `LIVE_GUARD_EXIT` 87), `liveScriptDigest`, `shapeFault` (same kind, columns and row key, tile
+  ids and formats, chart marks and encoded fields). `HomeSlots`: two resolvers of one home (the author's blocks, the
+  person's live blocks) share the two script slots. A runner's `trust_lost` outcome carries `trustDigest`.
+
 ### Protocol 0.38.0: a model switch says its family and its end; another family only on a clear, hard failure (2026-12-06)
 
 The fallback rule: a switch to a model of another family happens only on a clear, hard failure of the main model, never
