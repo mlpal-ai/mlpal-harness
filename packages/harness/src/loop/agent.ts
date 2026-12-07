@@ -41,7 +41,7 @@ import { memoryTrace } from "../memory/trace";
 import { redactText } from "../obs/redact";
 import { maybeCompact, renderTranscript } from "../context/compaction";
 import { type EventInbox, renderEvents, waitForEvent } from "../events/inbox";
-import { type SessionEventBus, type SideEvent, SideQueue } from "../events/session-bus";
+import { newToParent, type SessionEventBus, type SideEvent, SideQueue } from "../events/session-bus";
 import type { HookEngine } from "../hooks/engine";
 import type { HookContext, HookNoVerdict, HookResult, SessionEndInput } from "../hooks/types";
 import { classifyStartRung } from "../routing/classifier";
@@ -795,7 +795,7 @@ export class AgentSession {
   private criteriaTool: CriteriaTool | null = null;
   /** 0.38.0: per model asked for, the fallback answering for it while it fails, so a switch is said once when it
    *  happens and once when the model asked for answers again, not on every call. `undefined` until read back from the
-   *  transcript (a session continued in a new process keeps its state). */
+   *  transcript, at each run (a session continued in a new process keeps its state; a rewound one, what is left). */
   private serving: Map<string, string> | undefined;
 
   constructor(private readonly cfg: AgentConfig) {
@@ -948,9 +948,12 @@ export class AgentSession {
   }
 
   /** Yield side events on the stream; the persisted ones (a sub-agent's start and end, a child's switch to another
-   *  model family) join the conversation's parent chain and carry their uuid. Returns the new chain head. */
+   *  model family, when it is new to this session's record) join the conversation's parent chain and carry their
+   *  uuid. Returns the new chain head. */
   private async *flushSide(events: Iterable<SideEvent>, parent: string | null): AsyncGenerator<EngineEvent, string | null, void> {
     for (const e of events) {
+      // a child's text streams through here: only a child's model switch waits on the record
+      if (e.type === "model_fallback" && e.childSessionId && !(await newToParent(this.store, this.cfg.sessionId, e, this.cfg.logger))) continue;
       if ((e.type === "subagent" || e.type === "model_fallback") && isPersisted(e)) {
         parent = (await this.store.conversation.append(this.cfg.sessionId, e, parent)).uuid;
         yield { ...e, uuid: parent };
@@ -969,6 +972,9 @@ export class AgentSession {
 
   /** Another process asking whether this session runs (a delete) reads the lock, whatever a step's length. */
   private async *holdingLive<R>(inner: AsyncGenerator<EngineEvent, R, void>): AsyncGenerator<EngineEvent, R, void> {
+    // Which fallback answers is read again from the record at each run: a rewind since the last one may have dropped
+    // the switch that said it, and then the switch is said again.
+    this.serving = undefined;
     const release = this.store.lifecycle?.holdLive(this.cfg.sessionId);
     try {
       return yield* inner;

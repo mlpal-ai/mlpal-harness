@@ -339,6 +339,19 @@ describe("simulated", () => {
   });
 });
 
+describe("a matrix source's unverified is a plain boolean (Gemini takes only string enums)", () => {
+  const withSources = (unverified: unknown) => ({ ...MATRIX, sources: MATRIX.sources.map((src) => (src.id === 5 ? { ...src, unverified } : src)) });
+  const fifth = (r: ReturnType<typeof checkShowInput>) => (r.ok ? (r.show.spec as { sources: Array<Record<string, unknown>> }).sources.find((src) => src.id === 5) : undefined);
+
+  test("true marks it; false is read as absent and not kept; a word is refused", () => {
+    expect(fifth(checkShowInput(show("matrix", withSources(true)), { kinds: ALL }))?.unverified).toBe(true);
+    const no = fifth(checkShowInput(show("matrix", withSources(false)), { kinds: ALL }));
+    expect(no).toBeDefined();
+    expect(no && "unverified" in no).toBe(false);
+    expect(checkShowInput(show("matrix", withSources("yes")), { kinds: ALL }).ok).toBe(false);
+  });
+});
+
 describe("the waterfall (real run 4): what made it text", () => {
   const rows = [
     { step: "On hand, 29 Nov", start: 0, end: 2140 },

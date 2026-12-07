@@ -6,7 +6,7 @@ import type { EngineEvent, SubagentEvent, SubagentStreamEvent } from "@mlpal/har
 import { SessionEventBus, type SideEvent, SideQueue } from "../src/events/session-bus";
 import { GatewayError, type ModelClient, type ModelRequest, type ModelResult } from "../src/gateway/client";
 import { AgentSession } from "../src/loop/agent";
-import { loadMessages } from "../src/loop/messages";
+import { effectiveEntries, loadMessages } from "../src/loop/messages";
 import { FunctionHook, HookEngine } from "../src/hooks/engine";
 import { createPolicy } from "../src/permission/engine";
 import { LocalStore } from "../src/store/local";
@@ -393,3 +393,29 @@ describe("mail that lands after a sub-agent's last mailbox read", () => {
     expect((await store.mailbox.drain("top-late")).map((m) => m.text)).toEqual(["later"]);
   });
 });
+
+describe("a sub-agent's switch to another family, in a run", () => {
+  const cross: EngineEvent = { type: "model_fallback", from: "claude-opus-5-5", to: "gpt-6.2-sol", reason: "gateway 503", code: "http_5xx", family: "cross", ts: "t" };
+  const recorded = async (store: LocalStore) =>
+    effectiveEntries(await store.conversation.read("parent"))
+      .map((e) => e.payload)
+      .filter((p) => p.type === "model_fallback" && p.childSessionId).length;
+
+  test("two children caught by one outage leave one record; after a rewind past it the next child's switch is recorded again", async () => {
+    const store = new LocalStore(root);
+    const tools = new ToolRegistry();
+    tools.register(createTaskTool(fakeRunner({ childId: "child-1", events: [cross] }).run, [], new BackgroundAgents(0)));
+    const first = await collect(session(store, new ScriptedModel([agentCall({ description: "a", prompt: "a" }, "tu1"), agentCall({ description: "b", prompt: "b" }, "tu2"), textDone("done")]), tools));
+    expect(first.filter((e) => e.type === "model_fallback")).toEqual([expect.objectContaining({ childSessionId: "child-1", to: "gpt-6.2-sol", uuid: expect.any(String) })]);
+    expect(await recorded(store)).toBe(1);
+    // a second turn while the record still says it: nothing new
+    await collect(session(store, new ScriptedModel([agentCall({ description: "c", prompt: "c" }, "tu3"), textDone("done")]), tools));
+    expect(await recorded(store)).toBe(1);
+
+    await store.conversation.append("parent", { type: "rewind", toUuid: null, turn: 1, ts: "t" }, await store.conversation.head("parent"));
+    const again = await collect(session(store, new ScriptedModel([agentCall({ description: "d", prompt: "d" }, "tu4"), textDone("done")]), tools));
+    expect(again.filter((e) => e.type === "model_fallback")).toHaveLength(1);
+    expect(await recorded(store)).toBe(1);
+  });
+});
+

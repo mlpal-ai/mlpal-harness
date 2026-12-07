@@ -64,21 +64,6 @@ export type SubagentRun = (
  * with the outcome, even for a child killed mid-run. Nothing is emitted when the host carries no
  * stream (`emit` absent).
  */
-/** 0.38.0: per parent session, the sub-agent switches to another family already recorded there (`from`, `to`), so N
- *  children caught by one outage leave one record in the parent, and one return. */
-const recordedInParent = new Map<string, Set<string>>();
-
-/** Whether a child's cross-family record is new to the parent (a switch not yet said, or the return of one said). */
-function newToParent(parent: string, e: { from: string; to: string; restored?: true }): boolean {
-  const said = recordedInParent.get(parent) ?? new Set<string>();
-  recordedInParent.set(parent, said);
-  if (e.restored) return said.delete(`${e.to}\u0000${e.from}`);
-  const key = `${e.from}\u0000${e.to}`;
-  if (said.has(key)) return false;
-  said.add(key);
-  return true;
-}
-
 function lifecycle(ctx: ToolContext, description: string, background: boolean) {
   let sid: string | undefined;
   let model: string | undefined;
@@ -101,9 +86,9 @@ function lifecycle(ctx: ToolContext, description: string, background: boolean) {
       // The child's own view (its panel) gets every event, this one too.
       ctx.emit?.({ type: "subagent_event", childSessionId: sid, event });
       // 0.38.0: a child's switch to another model family is recorded in the parent too, so the parent's view keeps it
-      // after a reload; once per switch across the parent's children (a client keeps the forwarded copy for the child's
-      // view only).
-      if (event.type === "model_fallback" && event.family === "cross" && newToParent(ctx.sessionId ?? "", event)) {
+      // after a reload (a client keeps the forwarded copy for the child's view only); the parent's session says it once
+      // per switch across its children, from its record (session-bus.ts newToParent).
+      if (event.type === "model_fallback" && event.family === "cross") {
         const { uuid: _childUuid, ...record } = event;
         ctx.emit?.({ ...record, childSessionId: sid });
       }

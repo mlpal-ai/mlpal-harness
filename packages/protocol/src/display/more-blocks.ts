@@ -61,9 +61,11 @@ function build() {
     .strict();
 
   /** A source a cell cites by its number. `unverified`: the model says it could not check it (a forwarded e-mail); the
-   *  block never claims a source is verified, since only the engine could. */
+   *  block never claims a source is verified, since only the engine could. A plain boolean, as Show's tool schema
+   *  offers it (display/schema.ts; Gemini takes only string enums, so never `z.literal(true)`): `false` is read as
+   *  absent and dropped before the spec is kept (more-checks.ts normaliseMatrix). */
   const matrixSourceSchema = z
-    .object({ id: SOURCE_NUMBER, name: plainText(120), detail: plainText(200).optional(), as_of: plainText(40).optional(), unverified: z.literal(true).optional() })
+    .object({ id: SOURCE_NUMBER, name: plainText(120), detail: plainText(200).optional(), as_of: plainText(40).optional(), unverified: z.boolean().optional() })
     .strict();
 
   const matrixSpecSchema = z
