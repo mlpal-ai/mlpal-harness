@@ -52,9 +52,18 @@ const listed = (ids: Iterable<string>) => [...ids].slice(0, 12).join(", ");
 
 // --- matrix --------------------------------------------------------------------------------------------------------
 
-/** A cell written as a bare value ("72%", 72) is taken as {v}. */
-function normaliseMatrix(spec: unknown): unknown {
-  if (!isObj(spec) || !Array.isArray(spec.rows)) return spec;
+/** `unverified: false` says nothing: a kept source carries the mark only when it is true, as every reader expects. */
+function withoutFalseUnverified(source: unknown): unknown {
+  if (!isObj(source) || source.unverified !== false) return source;
+  const { unverified: _false, ...rest } = source;
+  return rest;
+}
+
+/** A cell written as a bare value ("72%", 72) is taken as {v}; a source's `unverified: false` is dropped. */
+function normaliseMatrix(raw: unknown): unknown {
+  if (!isObj(raw)) return raw;
+  const spec = Array.isArray(raw.sources) ? { ...raw, sources: raw.sources.map(withoutFalseUnverified) } : raw;
+  if (!Array.isArray(spec.rows)) return spec;
   let bare = false;
   const rows = spec.rows.map((r) => {
     if (!isObj(r) || !Array.isArray(r.cells)) return r;

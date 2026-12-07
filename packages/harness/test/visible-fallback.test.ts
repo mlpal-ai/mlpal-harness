@@ -13,6 +13,7 @@ import { gatewayFailureClass, GatewayClient, GatewayError, isHardFailure, type M
 import { SessionEventBus } from "../src/events/session-bus";
 import { createTaskTool } from "../src/subagent/task";
 import { AgentSession, servingFromHistory } from "../src/loop/agent";
+import { effectiveEntries } from "../src/loop/messages";
 import type { Metrics } from "../src/obs/metrics";
 import { createPolicy } from "../src/permission/engine";
 import { LocalStore } from "../src/store/local";
@@ -400,13 +401,53 @@ describe("a sub-agent's switch to another family is recorded in the parent", () 
     expect(forwarded).toEqual([CROSS, SAME]);
   });
 
-  test("children caught by one outage leave one record in the parent, and one return", async () => {
+  test("the Agent tool keeps no memory of what the parent said: every child's switch is raised, the parent's record decides", async () => {
     const back = child("cross", { from: CROSS, to: MAIN, code: "restored", reason: "", restored: true });
-    const emitted = await runChildren("parent-b", [child("cross")], [child("cross")], [back], [back]);
+    const emitted = await runChildren("parent-b", [child("cross")], [child("cross")], [back]);
     expect(records(emitted).map((r) => [r.childSessionId, r.restored ?? false])).toEqual([
       ["c1", false],
+      ["c2", false],
       ["c3", true],
     ]);
+  });
+
+  test("children caught by one outage leave one record in the parent, and one return; a rewind past them says them again", async () => {
+    const root = join(tmpdir(), `yodex-visible-fallback-once-${crypto.randomUUID()}`);
+    await mkdir(root, { recursive: true });
+    try {
+      const store = new LocalStore(root);
+      const bus = new SessionEventBus(store);
+      const sw = (c: string, over: Partial<ModelFallbackEvent> = {}): ModelFallbackEvent => ({ type: "model_fallback", from: MAIN, to: CROSS, reason: "", code: "http_5xx", family: "cross", childSessionId: c, ts: "t", ...over });
+      const ret = (c: string) => sw(c, { from: CROSS, to: MAIN, code: "restored", restored: true });
+      const said = async () => effectiveEntries(await store.conversation.read("p1")).map((e) => e.payload as ModelFallbackEvent).map((p) => [p.childSessionId, p.restored ?? false]);
+      // a return never said before its switch is not news either
+      for (const e of [ret("c0"), sw("c1"), sw("c2"), ret("c3"), ret("c4")]) bus.emit("p1", e);
+      await bus.settled();
+      expect(await said()).toEqual([
+        ["c1", false],
+        ["c3", true],
+      ]);
+      bus.emit("p1", sw("c5"));
+      bus.emit("p1", sw("c6"));
+      await bus.settled();
+      expect(await said()).toEqual([
+        ["c1", false],
+        ["c3", true],
+        ["c5", false],
+      ]);
+      // the person rewinds to before the switch: the record no longer says it, so the next child's switch is said
+      const kept = (await store.conversation.read("p1"))[1]!.uuid;
+      await store.conversation.append("p1", { type: "rewind", toUuid: kept, turn: 1, ts: "t" }, await store.conversation.head("p1"));
+      bus.emit("p1", sw("c7"));
+      await bus.settled();
+      expect(await said()).toEqual([
+        ["c1", false],
+        ["c3", true],
+        ["c7", false],
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   test("raised while the parent is idle (a background child), it is persisted at the head of the parent's transcript", async () => {

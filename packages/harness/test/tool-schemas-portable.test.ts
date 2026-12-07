@@ -16,6 +16,7 @@ import { createTaskTools } from "../src/tasks/tools";
 import { createAskUserQuestionTool } from "../src/tools/builtin/ask";
 import { createLspTool } from "../src/tools/builtin/lsp";
 import { createPeerTools } from "../src/tools/builtin/peers";
+import { createToolSearchTool } from "../src/tools/builtin/toolsearch";
 import { createEgressWebFetchTool, createWebFetchTool } from "../src/tools/builtin/web";
 import { createWorkflowTool } from "../src/workflow/tool";
 
@@ -55,6 +56,7 @@ const offered: Array<[string, unknown]> = [
     createWebFetchTool(),
     createEgressWebFetchTool(stub, "http://egress.invalid"),
     ...createTaskTools(stub),
+    createToolSearchTool(stub, stub),
   ].map((t) => [t.name, t.jsonSchema] as [string, unknown]),
 ];
 
