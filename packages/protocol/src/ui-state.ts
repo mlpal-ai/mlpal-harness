@@ -69,7 +69,24 @@ export const PERSONALISE_DEFAULT: Exclude<HomePersonalise, false> = { allow: [..
 
 const isoTime = z.string().datetime({ offset: true });
 
-/** A block a person kept from a session: a snapshot of the display as it was when kept (not rebound to live data). */
+/** 0.39.0 (live-blocks.ts, capability `home_live`): the serve keeps this kept block current with a refresh script of
+ *  the person's own. Written only by the serve; a client keeps it as read, or removes it (back to a snapshot). */
+const keptLiveSchema = z
+  .object({
+    refresh: z.string().regex(/^\d{1,4}[mh]$/),
+    since: isoTime,
+  })
+  .strict();
+
+export interface KeptLive {
+  /** How often the serve refreshes it, as `ui.home.blocks[].refresh` (`15m`). */
+  refresh: string;
+  /** When the serve made it live. */
+  since: string;
+}
+
+/** A block a person kept from a session: a snapshot of the display as it was when kept, and (0.39.0) with `live`, the
+ *  snapshot the home draws until the block's own refresh lands. */
 export const keptBlockSchema = z
   .object({
     id: z.string().regex(KEPT_ID),
@@ -77,6 +94,7 @@ export const keptBlockSchema = z
     display: z.unknown(),
     from: z.object({ session_id: z.string().regex(SESSION_ID), block_id: z.string().regex(BLOCK_ID), revision: z.number().int().positive() }).strict(),
     kept_at: isoTime,
+    live: keptLiveSchema.optional(),
   })
   .strict();
 
@@ -87,6 +105,8 @@ export interface KeptBlock {
   display: DisplayEnvelope;
   from: { session_id: string; block_id: string; revision: number };
   kept_at: string;
+  /** 0.39.0: present when the serve keeps it live (live-blocks.ts). */
+  live?: KeptLive;
 }
 
 const homeOverlaySchema = z
@@ -231,6 +251,21 @@ function lockedMoved(order: readonly string[], authorBlocks: readonly string[], 
   const listed = order.filter((id) => authorBlocks.includes(id));
   const authorOrder = authorBlocks.filter((id) => listed.includes(id));
   return listed.some((id, i) => locked.has(id) && authorOrder[i] !== id);
+}
+
+/**
+ * 0.39.0: `kept[].live` is the serve's to write (`make_live`). A client's overlay may keep each one exactly as stored,
+ * or drop it (the block goes back to a snapshot); adding or changing one is refused (`ui_state_invalid`). `stored` is
+ * the overlay as the serve holds it now (null: none).
+ */
+export function liveEditFault(stored: HomeOverlay | null, next: HomeOverlay): string | null {
+  const before = new Map((stored?.kept ?? []).map((k) => [k.id, k.live]));
+  for (const [i, k] of next.kept.entries()) {
+    if (!k.live) continue;
+    const had = before.get(k.id);
+    if (!had || had.refresh !== k.live.refresh || had.since !== k.live.since) return `kept.${i}.live is written by the serve (make_live), never by a client`;
+  }
+  return null;
 }
 
 // ── Messages ─────────────────────────────────────────────────────────────────────────────────────────────────────

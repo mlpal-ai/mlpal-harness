@@ -55,6 +55,29 @@ export interface HomeResolverOptions {
   logger?: Logger;
   metrics?: Metrics;
   now?: () => number;
+  /** 0.39.0: the slots this resolver's scripts wait for; a home whose author blocks and the person's live blocks
+   *  (protocol live-blocks.ts) are two resolvers shares one, so the home runs at most HOME_LIMITS.concurrency scripts
+   *  at once in all. Absent: its own. */
+  slots?: HomeSlots;
+}
+
+/** At most `size` scripts at once; the rest wait their turn in order. */
+export class HomeSlots {
+  private readonly queue: Array<() => void> = [];
+  private running = 0;
+
+  constructor(private readonly size: number = HOME_LIMITS.concurrency) {}
+
+  async run<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.running >= this.size) await new Promise<void>((r) => this.queue.push(r));
+    this.running++;
+    try {
+      return await fn();
+    } finally {
+      this.running--;
+      this.queue.shift()?.();
+    }
+  }
 }
 
 /** What one script's output came to: a block (or, failing that, its fallback alone) or the reason it is neither. */
@@ -101,6 +124,8 @@ interface Entry {
   /** When the newest refresh started (ms); null when none has, in this process. */
   attemptedAt: number | null;
   error?: HomeRefreshError;
+  /** With `trust_lost`, the digest of what changed (HomeBlock.trust_digest). */
+  trustDigest?: string;
   revision: number;
 }
 
@@ -120,8 +145,7 @@ export class HomeResolver {
   private readonly entries = new Map<string, Entry>();
   private readonly inflight = new Map<string, Run>();
   private closed = false;
-  private readonly queue: Array<() => void> = [];
-  private running = 0;
+  private readonly slots: HomeSlots;
   private loaded = false;
   private readonly log: Logger;
   private readonly metrics: Metrics;
@@ -133,6 +157,7 @@ export class HomeResolver {
     this.log = opts.logger ?? silentLogger;
     this.metrics = opts.metrics ?? noopMetrics;
     this.now = opts.now ?? Date.now;
+    this.slots = opts.slots ?? new HomeSlots();
   }
 
   /** The view now, and a refresh of every block whose last attempt is older than 60 s; `onUpdate` hears each block
@@ -198,6 +223,7 @@ export class HomeResolver {
       stale: e.display !== null && (!e.current || old),
       display: e.display,
       ...(e.error ? { error: e.error } : {}),
+      ...(e.error === "trust_lost" && e.trustDigest ? { trust_digest: e.trustDigest } : {}),
     };
   }
 
@@ -206,7 +232,7 @@ export class HomeResolver {
     const before = e.attemptedAt;
     e.attemptedAt = this.now();
     const run: Run = { controller: new AbortController(), interest: 0, forever: false, cleanups: [], promise: undefined as unknown as Promise<HomeBlock> };
-    run.promise = this.slot(() => this.resolve(b, run.controller.signal, before))
+    run.promise = this.slots.run(() => this.resolve(b, run.controller.signal, before))
       .catch((err: unknown) => {
         // resolve never throws by design; if it ever does, the block keeps what it had and says it could not refresh
         this.log.error("home.block.internal", { hop: this.hopLabel, block: b.id, error: (err as Error)?.name ?? typeof err });
@@ -221,18 +247,6 @@ export class HomeResolver {
     return run;
   }
 
-  /** At most HOME_LIMITS.concurrency scripts at once; the rest wait their turn in order. */
-  private async slot<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.running >= HOME_LIMITS.concurrency) await new Promise<void>((r) => this.queue.push(r));
-    this.running++;
-    try {
-      return await fn();
-    } finally {
-      this.running--;
-      this.queue.shift()?.();
-    }
-  }
-
   private async resolve(b: HopUiBlock, signal: AbortSignal, attemptedBefore: number | null): Promise<void> {
     const ran = await this.opts.run({ block: b.id, ...(b.tool ? { tool: b.tool } : { scriptPath: b.scriptPath }), signal });
     this.metrics.histogram("home.script_ms", ran.ms, { hop: this.opts.hop.name });
@@ -245,7 +259,7 @@ export class HomeResolver {
         return;
       }
       this.log.warn("home.block.refresh_failed", { hop: this.hopLabel, block: b.id, error: ran.error, ms: ran.ms, stderr_bytes: ran.stderrBytes, ...(ran.exitCode !== undefined ? { exit_code: ran.exitCode } : {}) });
-      return this.fail(b, ran.error);
+      return this.fail(b, ran.error, undefined, ran.trustDigest);
     }
     const out = checkHomeOutput(b, ran.stdout);
     if (!out.ok) {
@@ -255,16 +269,17 @@ export class HomeResolver {
     const e = this.entries.get(b.id)!;
     const at = this.now();
     const display = blockDisplay(b, out, e.revision + 1);
-    Object.assign(e, { display, as_of: out.as_of ?? new Date(at).toISOString(), goodAt: at, displayAt: at, current: true, error: undefined, revision: display.revision });
+    Object.assign(e, { display, as_of: out.as_of ?? new Date(at).toISOString(), goodAt: at, displayAt: at, current: true, error: undefined, trustDigest: undefined, revision: display.revision });
     this.metrics.increment("home.refresh", 1, { outcome: "ok" });
     this.log.info("home.block.refreshed", { hop: this.hopLabel, block: b.id, kind: out.kind, ms: ran.ms, stdout_bytes: Buffer.byteLength(ran.stdout), revision: display.revision });
     this.writeCache(b.id, { v: 2, stdout: ran.stdout, ran_at: new Date(at).toISOString(), revision: display.revision });
   }
 
   /** The refresh failed: the last good block stays (stale); a block with none shows the newest valid fallback alone. */
-  private fail(b: HopUiBlock, error: HomeRefreshError, fallback?: string): void {
+  private fail(b: HopUiBlock, error: HomeRefreshError, fallback?: string, trustDigest?: string): void {
     const e = this.entries.get(b.id)!;
     e.error = error;
+    e.trustDigest = trustDigest;
     e.current = false;
     this.metrics.increment("home.refresh", 1, { outcome: error });
     if (e.goodAt !== null || fallback === undefined) return;

@@ -31,7 +31,7 @@ export interface HomeScript {
 
 export type ScriptOutcome =
   | { ok: true; stdout: string; ms: number; stderrBytes: number; stderrTail: string }
-  | { ok: false; error: Exclude<HomeRefreshError, "not_json" | "invalid_block"> | "cancelled"; detail: string; ms: number; exitCode?: number; stderrBytes: number; stderrTail: string };
+  | { ok: false; error: Exclude<HomeRefreshError, "not_json" | "invalid_block"> | "cancelled"; detail: string; ms: number; exitCode?: number; stderrBytes: number; stderrTail: string; /** With `trust_lost` (0.39.0): the digest of what changed. */ trustDigest?: string };
 
 export type HomeScriptRunner = (script: HomeScript) => Promise<ScriptOutcome>;
 
