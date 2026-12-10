@@ -134,6 +134,8 @@ describe("the workspace guard's .mlpal rules after an assignment (10 Dec 2026)",
       "HOME=.mlpal; cd ~/x",
       "export HOME=.mlpal; cd ~/x",
       "read HOME; cd ~/x",
+      "N=HOME; export \"$N=.mlpal\"; cd ~/x",
+      "export ${N}=.mlpal; cd ~/x",
     ])
       expect([command, denied(command).length > 0]).toEqual([command, true]);
   });
