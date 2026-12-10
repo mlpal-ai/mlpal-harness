@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### An assignment that cannot reach HOME leaves a later ~/ as written (2026-12-10)
+
+- A home tilde (`~`, `~/…`) stayed a run-time value after ANY environment change earlier on the line, so
+  `TS=$(date …); … && cd ~/workspace` read as `cd <anything>/workspace`, and an anchored deny such as the workspace
+  guard's `Bash(cd .mlpal/*)` refused it. Now only a change that may set HOME does that: an assignment, `for` variable,
+  `${NAME:=…}` or option-free `export` naming HOME or a variable that picks the code a later shell runs
+  (`BASH_ENV`, `ENV`, `PATH`, …), and, as before, every change the matcher cannot read by name (`read`, `declare`,
+  `unset`, `printf -v`, arithmetic, `env` with options, a login or rc-reading shell). `envInjected` is unchanged, and
+  an assignment before the command itself (`X=1 cp ~/a b`) still keeps its tilde a run-time value.
+
 ### Protocol 0.39.0: "Keep live" home blocks; a HOP's trust is of the files the person was shown (2026-12-07)
 
 Additive. A person keeps a chart, tiles or a table from a session on a HOP's home as before (a snapshot), then asks

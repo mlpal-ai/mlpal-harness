@@ -149,6 +149,32 @@ interface Line {
   words?: string[][];
   /** A variable that picks the code that runs (CODE_VARS) is set somewhere on the line. */
   codePath?: boolean;
+  /** An environment change on the line may have set HOME (`changesEnv`): a later home tilde is a run-time value. */
+  homeChanged?: boolean;
+}
+
+/** Variables whose assignment may change what a later `~` expands to: HOME itself, and those that pick the code a
+ *  later shell runs first (`BASH_ENV`, `ENV`, `PATH`, …), which can set it. */
+const HOME_REACHING: ReadonlySet<string> = new Set(["HOME", ...CODE_VARS]);
+
+/** Records an environment change for the rest of the line. `names`: every variable it assigns, when the matcher can
+ *  read them all; absent, it may assign any (a builtin with options, `read`, an rc file), HOME included. */
+function changesEnv(line: Line, names?: readonly string[]): void {
+  line.envChanged = true;
+  if (names === undefined || names.some((n) => HOME_REACHING.has(n))) line.homeChanged = true;
+}
+
+const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** The variables `export` assigns, or undefined when it has an option or a word whose name is not literal. */
+function exportedNames(args: readonly Word[]): string[] | undefined {
+  const names: string[] = [];
+  for (const w of args) {
+    const name = /^([A-Za-z_][A-Za-z0-9_]*)(?:\+?=|$)/.exec(w.text)?.[1];
+    if (name === undefined) return undefined;
+    names.push(name);
+  }
+  return names;
 }
 
 const newWord = (): Word => ({ text: "", legacy: "", wild: "", expanded: false, literal: true });
@@ -707,13 +733,13 @@ function ansiC(s: string, i: number, w: Word): number {
 
 /** A `$((…))` body: its substitutions decomposed, an assignment in it recorded. */
 function arithmetic(body: string, inner: (cmd: string) => void, line: Line, quotes: boolean): void {
-  if (ARITHMETIC_ASSIGNMENT.test(body)) line.envChanged = true;
+  if (ARITHMETIC_ASSIGNMENT.test(body)) changesEnv(line);
   substitutions(body, inner, line, quotes);
 }
 
 /** A `${…}` body: its substitutions decomposed, an assigning form recorded. */
 function parameter(body: string, inner: (cmd: string) => void, line: Line, quotes: boolean): void {
-  if (PARAMETER_ASSIGNMENT.test(body)) line.envChanged = true;
+  if (PARAMETER_ASSIGNMENT.test(body)) changesEnv(line, [/^[A-Za-z_][A-Za-z0-9_]*/.exec(body)![0]]);
   if (PARAMETER_ASSIGNMENT.test(body) && CODE_VARS.has(/^[A-Za-z_][A-Za-z0-9_]*/.exec(body)![0])) line.codePath = true;
   substitutions(body, inner, line, quotes);
 }
@@ -826,10 +852,11 @@ export function homeTildeRest(text: string): string | null {
 /** Commands that run the rest under another user or environment, so its HOME may not be the line's. */
 const HOME_CHANGERS = new Set(["env", "sudo", "doas", "su", "runuser", "setpriv", "chroot", "pkexec", "machinectl", "systemd-run", "flatpak-spawn"]);
 
-/** Whether HOME may differ from the command's own by the time a word of this command is expanded: anything earlier on
- *  the line changed the environment, or this command so far has an assignment or a word that runs it elsewhere. */
+/** Whether HOME may differ from the command's own by the time a word of this command is expanded: a change earlier on
+ *  the line may have set it (`changesEnv`: `TS=…;` cannot, `HOME=…;` or `read x;` can), or this command so far has an
+ *  assignment or a word that runs it elsewhere. */
 function homeMayChange(before: readonly Word[], line: Line): boolean {
-  return line.envChanged || before.some((w) => !w.literal || ASSIGNMENT.test(w.text) || HOME_CHANGERS.has(basename(w.text)));
+  return line.homeChanged === true || before.some((w) => !w.literal || ASSIGNMENT.test(w.text) || HOME_CHANGERS.has(basename(w.text)));
 }
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 const text = (ws: Word[]) => ws.map((w) => w.text).join(" ");
@@ -881,16 +908,18 @@ function commandOf(input: Word[], depth: number, out: DecomposedCommand[], line:
     if (head.literal && head.text === "for") {
       // `for NAME in WORDS`: its words' substitutions were decomposed; any loop variable is an assignment (the matcher
       // does not judge which name is safe)
-      line.envChanged = true;
+      const loopVariable = words[1]?.literal && VARIABLE_NAME.test(words[1].text) ? words[1].text : undefined;
+      changesEnv(line, loopVariable === undefined ? undefined : [loopVariable]);
       if (CODE_VARS.has(words[1]?.text ?? "")) line.codePath = true;
       return;
     }
     if (head.literal && (UNSUPPORTED.has(head.text) || head.text === "case" || head.text === "esac")) throw new Opaque(clip(text(words)));
     if (ASSIGNMENT.test(head.text) && !head.text.slice(0, head.text.indexOf("=")).includes("$")) {
-      if (CODE_VARS.has(head.text.slice(0, head.text.indexOf("=")).replace(/\+$/, ""))) line.codePath = true;
+      const assigned = head.text.slice(0, head.text.indexOf("=")).replace(/\+$/, "");
+      if (CODE_VARS.has(assigned)) line.codePath = true;
       words = words.slice(1);
       // before a command, its environment; alone, the environment of the rest of the line
-      line.envChanged = true;
+      changesEnv(line, [assigned]);
       continue;
     }
     const prefix = head.literal ? PREFIXES[basename(head.text)] : undefined;
@@ -898,7 +927,7 @@ function commandOf(input: Word[], depth: number, out: DecomposedCommand[], line:
       const rest = afterPrefix(basename(head.text), prefix, words.slice(1));
       if (rest === null) return;
       // `env` with any option or NAME=VALUE sets the command's environment
-      if (basename(head.text) === "env" && rest.length < words.length - 1) line.envChanged = true;
+      if (basename(head.text) === "env" && rest.length < words.length - 1) changesEnv(line);
       if (basename(head.text) === "env" && words.slice(1, words.length - rest.length).some((w) => CODE_VARS.has(w.text.split("=")[0]!))) line.codePath = true;
       // With no command after it, the prefix is the program that runs: a bare `env` prints the environment, and a rule
       // must see it (managed-v1, C8).
@@ -913,7 +942,9 @@ function commandOf(input: Word[], depth: number, out: DecomposedCommand[], line:
   if (head.glob && head.text !== "[" && head.text !== "[[") throw new Opaque(clip(`${text(words)} (a glob or brace expansion as the command name)`));
   const name = basename(head.text);
   if (OPAQUE_HEAD.has(name)) throw new Opaque(clip(text(words)));
-  if (ASSIGNING_BUILTINS.has(name) || (name === "printf" && words.slice(1).some((w) => /^-[A-Za-z]*v/.test(w.text)))) line.envChanged = true;
+  if (ASSIGNING_BUILTINS.has(name) || (name === "printf" && words.slice(1).some((w) => /^-[A-Za-z]*v/.test(w.text)))) {
+    changesEnv(line, name === "export" ? exportedNames(words.slice(1)) : undefined);
+  }
   laterMeaning(name, words, line);
   // `trap '<command>' SIG` runs a string later, as eval would; `trap - SIG`, `trap '' SIG`, `trap -l|-p` run nothing
   if (name === "trap" && words[1] && !["-", "", "-l", "-p", "--"].includes(words[1].text)) throw new Opaque(clip(`${text(words)} (trap runs a command string)`));
@@ -1021,7 +1052,7 @@ function shell(name: string, words: Word[], depth: number, out: DecomposedComman
   // zsh's `-f` (NO_RCS) skips the user rc files; `+f` turns them back on, and the last one wins
   let noRcs = false;
   const runs = () => {
-    if (name === "zsh" && !noRcs) line.envChanged = true;
+    if (name === "zsh" && !noRcs) changesEnv(line);
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
@@ -1040,7 +1071,7 @@ function shell(name: string, words: Word[], depth: number, out: DecomposedComman
     }
     if (a.literal && t.startsWith("--")) {
       if (SHELL_LONG_FLAGS.has(t)) {
-        if (t === "--login" || t === "--debugger") line.envChanged = true;
+        if (t === "--login" || t === "--debugger") changesEnv(line);
         continue;
       }
       if (SHELL_LONG_WITH_VALUE.has(t)) {
@@ -1052,12 +1083,12 @@ function shell(name: string, words: Word[], depth: number, out: DecomposedComman
     if (a.literal && /^[-+][A-Za-z]+$/.test(t)) {
       if (t.includes("s")) break; // read the script from stdin
       if (t.includes("c")) command = true;
-      if (/[li]/.test(t)) line.envChanged = true;
+      if (/[li]/.test(t)) changesEnv(line);
       if (t.includes("f")) noRcs = t.startsWith("-");
       if (/[oO]$/.test(t)) {
         // `-o pipefail`, `-O extglob`: the option's argument (zsh ignores case and underscores in it)
         i++;
-        if (RC_SHELL_OPTIONS.has((args[i]?.text ?? "").replace(/_/g, "").toLowerCase())) line.envChanged = true;
+        if (RC_SHELL_OPTIONS.has((args[i]?.text ?? "").replace(/_/g, "").toLowerCase())) changesEnv(line);
       }
       continue;
     }
