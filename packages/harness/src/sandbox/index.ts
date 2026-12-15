@@ -249,7 +249,7 @@ export function createSandbox(spec: SandboxSpec, opts: CreateSandboxOptions = {}
   const describe = () => {
     const envs = scrub.scrubbed.length ? `${scrub.scrubbed.length} secret env vars scrubbed` : "no secret env vars";
     // Nothing here confines: the filesystem, network and credential lines below would describe rules no one enforces.
-    if (unavailable === "unsupported") return `sandbox: none on ${platformName(platform)}: commands run unconfined, with your full user rights; ${envs}`;
+    if (unavailable === "unsupported") return `sandbox: none on ${platformName(platform)}, so commands run as you; ${envs}`;
     const fs = spec.filesystem.mode === "readOnly" ? "read-only filesystem" : "writes inside the workspace";
     const net =
       spec.network.mode === "none"

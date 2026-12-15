@@ -2,6 +2,8 @@ import type { AnswerScope, AnsweredBy, Author, AskWhy, ToolAskDetail } from "@ml
 import { alwaysAskWhy, modeWhy, protectedReachWhy, safetyWhy, uncheckedRuleWhy } from "./ask-why";
 import { isReadOnlyShell } from "./readonly-shell";
 import { containmentDeny } from "./containment";
+import { DEFAULT_UNREADABLE } from "../sandbox/spec";
+import type { AskContext } from "../loop/agent";
 import { shellCwd } from "../tools/shell-cwd";
 import { catastrophicDeny, contentSafetyDeny, protectedReachAsk, protectedReadDeny, redirectTargets } from "./safety";
 import type { Logger } from "../obs/logger";
@@ -22,9 +24,20 @@ import { canonicalToolName } from "../tools/tool-name";
  *   recon     — read-only; can read/search but not edit or run commands
  *   manual    — ask before every change (the safe default)
  *   cruise    — auto-approve file edits; still ask before running commands
- *   autopilot — allow everything, no prompts (sandboxes / CI / autonomous runs)
+ *   autopilot — no prompts: allow everything where something confines commands (an OS or remote sandbox, a hosted
+ *               container); where nothing does, the permission judge reviews what cruise would ask (`Confinement`)
  */
 export type PermissionMode = "recon" | "manual" | "cruise" | "autopilot";
+
+/**
+ * Whether something besides this cascade bounds the commands a session runs (local-first 0.11, the founder's
+ * no-sandbox decision of 15 Dec 2026). `confined`: an OS sandbox, remote hands, a hosted container, or a person's
+ * statement that the machine is sandboxed from outside (--dangerously-skip-permissions). `unconfined`: a person's own
+ * computer with the sandbox off, or on where it cannot start. Autopilot's "allow everything" stands only on the first;
+ * on the second it allows what cruise allows and puts the rest to the judge, so no default leaves a command with no
+ * prompt, no sandbox and no review.
+ */
+export type Confinement = "confined" | "unconfined";
 
 /** Which layer of the cascade produced a deny — for the attempt trace, so a grader never parses text. */
 export type DenySource = "hard_deny" | "deny_rule" | "safety" | "mode" | "tool_boundary" | "answers_policy";
@@ -103,6 +116,9 @@ export interface PermissionConfig {
   readOnlyRun?: boolean;
   /** Where `bash.rule_opaque` is logged (a Bash command a rule could check only as named). */
   logger?: Logger;
+  /** What bounds the session's commands besides this cascade. Absent: `confined`, the rule before 0.11 (a host with
+   *  no own-computer default: tests, HOP home scripts). */
+  confinement?: Confinement;
 }
 
 export type CanUseTool = (req: PermissionRequest) => Decision | Promise<Decision>;
@@ -168,7 +184,7 @@ export function createPolicy(config: PermissionConfig): CanUseTool {
     for (const rule of allow) {
       if (ruleMatches(rule, req)) return unlessUnchecked({ behavior: "allow" });
     }
-    return unlessUnchecked(defaultForMode(config.mode, req));
+    return unlessUnchecked(defaultForMode(config.mode, req, config.confinement));
   };
 }
 
@@ -201,7 +217,7 @@ function hardDeny(req: PermissionRequest): string | null {
  *  at run start, so raising autonomy mid-run (Shift+Tab) must be re-applied here to take effect. By
  *  the time a prompt fires, rules have already been consulted (a deny/allow rule resolves before the
  *  gate), so the live mode's own decision is the whole answer. */
-export function defaultForMode(mode: PermissionMode, req: PermissionRequest): Decision {
+export function defaultForMode(mode: PermissionMode, req: PermissionRequest, confinement: Confinement = "confined"): Decision {
   // A call that is always the person's (Tool.alwaysAsk: a paid action past its threshold) is asked in every mode but
   // recon, which refuses it as it refuses every change. Here as well as in createPolicy, because a host re-runs the
   // mode default on its own (yodex's answerBeforePrompt and Shift+Tab), and no mode may lower this ask.
@@ -210,16 +226,17 @@ export function defaultForMode(mode: PermissionMode, req: PermissionRequest): De
   // admits a read. "recon never touches the estate" stays exact — Bash/Edit/infra remain blocked.
   const ungated = req.readOnly || req.isMemory === true;
   switch (mode) {
-    case "autopilot":
-      // allow everything, no prompts (sandboxes, CI, autonomous runs).
-      return { behavior: "allow" };
+    case "autopilot": {
+      // Here as well as in createPolicy: a session raised to autopilot mid-turn reaches this through the host's live
+      // re-evaluation, never through the policy it started with.
+      const contained = req.toolName === "Bash" ? containmentDeny(String(req.input.command ?? "")) : null;
+      if (contained) return { behavior: "deny", reason: contained, source: "hard_deny" };
+      if (confinement === "confined") return { behavior: "allow" };
+      const asCruise = cruiseDefault(ungated, req);
+      return asCruise.behavior === "ask" ? { behavior: "ask", why: modeWhy("autopilot") } : asCruise;
+    }
     case "cruise":
-      // reads + file edits go through, and so does a shell command every part of which is a known
-      // read-only program (ls, git status, ps…: readonly-shell.ts); command execution that could
-      // change anything, and MCP/web, still ask — that's where irreversible damage lives.
-      if (ungated || req.isEdit) return { behavior: "allow" };
-      if (req.toolName === "Bash" && typeof req.input.command === "string" && isReadOnlyShell(req.input.command)) return { behavior: "allow" };
-      return { behavior: "ask", why: modeWhy(mode) };
+      return cruiseDefault(ungated, req);
     case "recon":
       return ungated
         ? { behavior: "allow" }
@@ -227,6 +244,52 @@ export function defaultForMode(mode: PermissionMode, req: PermissionRequest): De
     default: // manual
       return ungated ? { behavior: "allow" } : { behavior: "ask", why: modeWhy(mode) };
   }
+}
+
+/** Cruise: reads + file edits go through, and so does a shell command every part of which is a known read-only program
+ *  (ls, git status, ps…: readonly-shell.ts) unless it names a credential file; command execution that could change
+ *  anything, and MCP/web, still ask — that's where irreversible damage lives. */
+function cruiseDefault(ungated: boolean, req: PermissionRequest): Decision {
+  if (ungated || req.isEdit) return { behavior: "allow" };
+  if (req.toolName === "Bash" && typeof req.input.command === "string" && isReadOnlyShell(req.input.command) && !namesCredentialFile(req.input.command)) return { behavior: "allow" };
+  return { behavior: "ask", why: modeWhy("cruise") };
+}
+
+/** The sandbox's unreadable list as words a command may contain: `~/.aws`, `/Users/x/.aws/credentials`. */
+const CREDENTIAL_WORD = new RegExp(`(^|[\\s'"=:/])(${DEFAULT_UNREADABLE.map((p) => p.replace(/^~\//, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(/|\\s|$|['"])`);
+
+/**
+ * Whether a command names one of the credential files the sandbox keeps unreadable. With no sandbox, `cat ~/.aws/credentials`
+ * is a read-only program on a key file: cruise asks it (the judge, then the person) instead of running it unasked. A
+ * backstop on literal spellings, like the rest of safety.ts: a path built in a variable is not seen.
+ */
+export function namesCredentialFile(command: string): boolean {
+  return CREDENTIAL_WORD.test(command);
+}
+
+/**
+ * Whether the permission judge may answer this ask (local-first 0.11). Only an ask the mode raised: an ask a safety
+ * edge, a paid call, an unchecked rule or a possible reach for the person's keys raised is asked "in every mode", so
+ * it is the person's; and never a containment route (sudo, curl-pipe-shell, persistence, credential dumps), which the
+ * person approves whatever a cheap model says.
+ */
+export function judgeMayAnswer(req: PermissionRequest, ask: AskContext | undefined): boolean {
+  if (ask?.why?.cause !== "mode") return false;
+  return !(req.toolName === "Bash" && containmentDeny(String(req.input.command ?? "")) !== null);
+}
+
+/**
+ * The judge's part in a mode (local-first 0.11): `admits` — its allow runs the call, its deny is a concern on the
+ * person's card (cruise, BREAKAGES #69); `decides` — its allow runs the call and its deny is final, only its unsure
+ * reaches a person (autopilot where nothing confines commands); `none` — manual (which means "ask me"), recon, and
+ * autopilot inside a sandbox.
+ */
+export type JudgeRole = "none" | "admits" | "decides";
+
+export function judgeRole(mode: string, confinement: Confinement): JudgeRole {
+  if (mode === "cruise") return "admits";
+  if (mode === "autopilot" && confinement === "unconfined") return "decides";
+  return "none";
 }
 
 /** Allow matching. For Bash it is sub-command aware with AND semantics: EVERY simple-command

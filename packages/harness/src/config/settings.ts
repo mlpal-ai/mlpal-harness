@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import { hostDir, hostEnv } from "../host";
@@ -32,9 +33,9 @@ export const settingsSchema = z.object({
   /** HOP (harness optimization profile): builtin name (coding, reviewer), a name under
    *  .yodex/hops/, or a directory path. Unset => coding. Also --profile / YODEX_PROFILE. */
   profile: z.string().optional(),
-  /** Default is full autonomy — the harness's deterministic safety layer (rule checks before
-   *  permission logic) still guards every read/write/edit/shell call; users who want approval
-   *  prompts opt DOWN via --mode / YODEX_MODE / config. */
+  /** The HOP's `permissions.defaultMode` replaces this default when nothing sets a mode. On a person's own computer
+   *  with nothing confining commands, a HOP default of autopilot starts in cruise (yodex local-default.ts), and
+   *  autopilot there has the judge review what cruise would ask (permission/engine.ts Confinement). */
   mode: z.enum(["recon", "manual", "cruise", "autopilot"]).default("autopilot"),
   /** Recap lines (after long autonomous stints and on resuming substantial sessions). */
   recap: z.enum(["auto", "off"]).default("auto"),
@@ -63,17 +64,21 @@ export const settingsSchema = z.object({
       allow: z.array(z.string()).default([]),
       deny: z.array(z.string()).default([]),
       // The permission judge (a cheap-tier classifier that decides what cruise would otherwise
-      // ask). "auto": on in cruise, never in manual; "off": every ask reaches the human.
+      // ask). "auto": on in cruise, and in autopilot where nothing confines commands; never in
+      // manual; "off": every ask reaches the human.
       judge: z.enum(["auto", "off"]).default("auto"),
     })
     .default({}),
-  // The execution sandbox (HOP §10.3). "auto": confine commands whenever the run is autonomous
-  // (autopilot) or the HOP carries a safety block; "always": every run; "off": never (the env
-  // scrub and secret redaction still apply). A HOP's own `safety.sandbox` block is locked and
-  // cannot be switched off from here — only the host default for HOPs without one.
+  // The execution sandbox (HOP §10.3). "auto": the host decides: off on a person's own computer
+  // (local-first 0.11), and in a workspace or a hosted engine confine autopilot runs and HOPs with
+  // a safety block; "on": every run; "off": never. With no sandbox a command gets the person's
+  // environment without the engine's own keys; other secrets are not removed, only masked in
+  // tool output. A HOP's own `safety.sandbox` block is locked and cannot be switched off from
+  // here — only the host default for HOPs without one.
   sandbox: z
     .object({
-      mode: z.enum(["auto", "always", "off"]).default("auto"),
+      // "always" is how 0.10 and earlier spelled "on"; a config file written then still loads.
+      mode: z.preprocess((v) => (v === "always" ? "on" : v), z.enum(["auto", "on", "off"])).default("auto"),
       /**
        * Remote hands (SANDBOX-HANDS.md): run the file and shell tools in a microVM session of
        * the MLPal sandbox service instead of the local filesystem. `routerUrl` or the
@@ -408,6 +413,64 @@ export interface SettingsInputs {
   cwd: string;
   env: Record<string, string | undefined>;
   flags?: SettingsFlags;
+  /** Whether the person trusts this folder's project settings as they are now (`ProjectHeld.sig`). Absent: not
+   *  trusted, so the keys in PROJECT_TRUST_KEYS are held back. */
+  projectTrusted?: (sig: string) => boolean;
+}
+
+/**
+ * Keys a project's `.yodex/settings.json` may set only once the person trusts that folder's file as it is (local-first
+ * 0.11): a cloned repo is someone else's file, and each of these lowers a safety layer (mode, sandbox, allow rules, the
+ * judge, the HOP), sends the person's keys or data to an address it names, or runs a program unasked. Hooks and MCP
+ * servers have gates of their own (yodex hooks-trust.ts, trust.ts); deny rules only tighten, and the rest is look and
+ * feel. The person's own config, the environment and flags are never held.
+ */
+export const PROJECT_TRUST_KEYS = [
+  "mode",
+  "profile",
+  "sandbox",
+  "permissions.allow",
+  "permissions.judge",
+  "gateway",
+  "auth",
+  "platform",
+  "sessionStore",
+  "memory.graphUrl",
+  "telemetry.push",
+  "telemetry.otelEndpoint",
+  "telemetry.otelHeaders",
+  "statusline.command",
+  "verify.command",
+  "lsp.servers",
+] as const;
+
+/** What a project's settings file sets that waits for the person's trust: the keys, and the signature trusting it records. */
+export interface ProjectHeld {
+  keys: string[];
+  sig: string;
+}
+
+/** The held part of a project settings object and the signature of its values (key order does not count). Null when
+ *  the file sets none of PROJECT_TRUST_KEYS. */
+export function projectHeldOf(project: Record<string, unknown>): { held: ProjectHeld; rest: Record<string, unknown> } | null {
+  const rest = structuredClone(project);
+  const taken: Record<string, unknown> = {};
+  for (const path of PROJECT_TRUST_KEYS) {
+    const parts = path.split(".");
+    const parent = parts.slice(0, -1).reduce<unknown>((o, k) => (isObj(o) ? o[k] : undefined), rest);
+    const leaf = parts.at(-1)!;
+    if (!isObj(parent) || !(leaf in parent)) continue;
+    taken[path] = parent[leaf];
+    delete parent[leaf];
+  }
+  const keys = Object.keys(taken);
+  if (!keys.length) return null;
+  return { held: { keys, sig: createHash("sha256").update(JSON.stringify(canonical(taken))).digest("hex") }, rest };
+}
+
+function canonical(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(canonical);
+  return isObj(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical(v[k])])) : v;
 }
 
 type Obj = Record<string, unknown>;
@@ -444,7 +507,7 @@ function readJsonFile(path: string): Obj | null {
  *  display and cross-scope conflict diagnostics. */
 export function loadSettings(
   inp: SettingsInputs,
-): Settings & { mcpOrigins: Record<string, McpOrigin[]>; modelPinned: boolean; raw: Record<string, unknown> } {
+): Settings & { mcpOrigins: Record<string, McpOrigin[]>; modelPinned: boolean; raw: Record<string, unknown>; projectHeld: ProjectHeld | null } {
   const layers: Obj[] = [];
 
   const globalPath = hostDir(inp.home, "config.json");
@@ -453,7 +516,9 @@ export function loadSettings(
 
   const projectPath = hostDir(inp.cwd, "settings.json");
   const project = readJsonFile(projectPath);
-  if (project) layers.push(project);
+  const split = project ? projectHeldOf(project) : null;
+  const projectHeld = split && !inp.projectTrusted?.(split.held.sig) ? split.held : null;
+  if (project) layers.push(projectHeld ? split!.rest : project);
 
   const envLayer: Obj = {};
   const gatewayUrl = hostEnv(inp.env, "GATEWAY_URL");
@@ -498,5 +563,5 @@ export function loadSettings(
 
   // `raw` is the merged pre-defaults object: the record of what the user EXPLICITLY set,
   // used by profile lock enforcement (schema defaults never count as user intent).
-  return { ...settingsSchema.parse(merged), mcpOrigins, modelPinned: merged.model !== undefined, raw: merged };
+  return { ...settingsSchema.parse(merged), mcpOrigins, modelPinned: merged.model !== undefined, raw: merged, projectHeld };
 }

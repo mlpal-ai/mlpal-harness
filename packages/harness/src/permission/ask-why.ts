@@ -8,6 +8,8 @@ import type { PermissionMode } from "./engine";
 const MODE_TEXT: Partial<Record<PermissionMode, string>> = {
   manual: "Manual mode asks before anything the HOP doesn't allow.",
   cruise: "Cruise mode runs reads and file edits on its own, and asks before commands that could change something, web requests and connector tools.",
+  // Only where nothing confines commands (engine.ts Confinement): inside a sandbox autopilot asks no mode question.
+  autopilot: "Autopilot runs on its own. With no sandbox on this computer, a quick review checks each command that could change something, and you decide when it is unsure.",
 };
 
 const withDetail = (why: AskWhy, detail: string | undefined): AskWhy => (detail ? { ...why, detail } : why);

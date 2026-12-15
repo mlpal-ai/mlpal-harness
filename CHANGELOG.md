@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Autopilot keeps the judge where nothing confines it; project settings wait for trust (2026-12-15)
+
+For yodex 0.11.0's no-sandbox default on a person's own computer (the founder's decision of 15 Dec 2026).
+
+- `PermissionConfig.confinement` (`confined` default | `unconfined`): unconfined autopilot asks what cruise would ask,
+  with an autopilot `why`; containment denials come first in both. `judgeRole(mode, confinement)` says whether the
+  judge admits (cruise), decides (unconfined autopilot) or is not consulted; `judgeMayAnswer` limits it to a mode's
+  ask and never a containment route.
+- Cruise's read-only allowance excludes a command that names a DEFAULT_UNREADABLE credential file
+  (`namesCredentialFile`).
+- `sandbox.mode` is `auto | on | off`; `always` is read as `on`.
+- `PROJECT_TRUST_KEYS`: a project `.yodex/settings.json`'s security-relevant keys are held unless
+  `SettingsInputs.projectTrusted(sig)` accepts the held part's hash; `settings.projectHeld` names them.
+- Windows' sandbox line reads "none on Windows, so commands run as you".
+
 ### Protocol 0.40.0: where the engine runs and whether web search is on, on `ready` (additive, 2026-12-14)
 
 A local `yodex serve --ui` on a laptop had no way to tell its UI that it runs on this computer, or that web search is

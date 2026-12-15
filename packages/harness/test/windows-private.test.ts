@@ -76,7 +76,7 @@ describe("what the engine says about its sandbox", () => {
     const line = sb.describe();
     sb.close();
     clearSecrets();
-    expect(line).toBe("sandbox: none on Windows: commands run unconfined, with your full user rights; 1 secret env vars scrubbed");
+    expect(line).toBe("sandbox: none on Windows, so commands run as you; 1 secret env vars scrubbed");
     expect(line).not.toMatch(/workspace|network|credential/);
   });
 });
