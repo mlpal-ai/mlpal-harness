@@ -119,6 +119,13 @@ export interface PermissionConfig {
   /** What bounds the session's commands besides this cascade. Absent: `confined`, the rule before 0.11 (a host with
    *  no own-computer default: tests, HOP home scripts). */
   confinement?: Confinement;
+  /**
+   * Allow rules that admit a call only where something confines commands: the HOP's own, not the person's. A HOP that
+   * runs every shell line unasked (`Bash(*)`, an envelope's `mutative: [Bash(*)]`) was written for a container; on a
+   * person's own computer with nothing confining, its calls go to the mode default and so to the judge instead
+   * (local-first 0.11: no reachable default runs with no prompt, no sandbox and no judge).
+   */
+  confinedOnlyAllow?: ReadonlySet<string>;
 }
 
 export type CanUseTool = (req: PermissionRequest) => Decision | Promise<Decision>;
@@ -178,10 +185,13 @@ export function createPolicy(config: PermissionConfig): CanUseTool {
       if (d?.outcome === "park") return { behavior: "ask", reason: safetyReasonText(d), safetyReason: d.reason, why: safetyWhy(config.mode, d.reason ?? "needs_approval", d.detail) };
       // recon is bypass-immune: an in-envelope allow makes a MUTATIVE action autonomous, and
       // recon exists precisely to refuse those. Fall through so the mode default denies it.
-      if (d?.outcome === "allow" && config.mode !== "recon") return unlessUnchecked({ behavior: "allow" });
+      // Unconfined, an in-envelope allow is not autonomy: the call falls through to the person's rules and the mode
+      // default (the judge), as confinedOnlyAllow says.
+      if (d?.outcome === "allow" && config.mode !== "recon" && config.confinement !== "unconfined") return unlessUnchecked({ behavior: "allow" });
       // d === null (or an allow under recon): fall through to the mode default.
     }
     for (const rule of allow) {
+      if (config.confinement === "unconfined" && config.confinedOnlyAllow?.has(rule)) continue;
       if (ruleMatches(rule, req)) return unlessUnchecked({ behavior: "allow" });
     }
     return unlessUnchecked(defaultForMode(config.mode, req, config.confinement));

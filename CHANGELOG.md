@@ -10,6 +10,10 @@ For yodex 0.11.0's no-sandbox default on a person's own computer (the founder's 
   with an autopilot `why`; containment denials come first in both. `judgeRole(mode, confinement)` says whether the
   judge admits (cruise), decides (unconfined autopilot) or is not consulted; `judgeMayAnswer` limits it to a mode's
   ask and never a containment route.
+- `PermissionConfig.confinedOnlyAllow`: where nothing confines commands, the HOP's own allow rules and an in-envelope
+  allow admit nothing; the call goes to the person's rules and the mode default (the judge). A HOP written for a
+  container (the mlpal HOP's `Bash(*)` and `mutative: [Bash(*)]`) would otherwise run every shell line on a laptop
+  with no prompt, no sandbox and no judge. The envelope's park and deny still decide first.
 - Cruise's read-only allowance excludes a command that names a DEFAULT_UNREADABLE credential file
   (`namesCredentialFile`).
 - `sandbox.mode` is `auto | on | off`; `always` is read as `on`.
