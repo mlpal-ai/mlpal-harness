@@ -161,13 +161,19 @@ interface RmPaths {
   win: boolean;
   spell(p: string): string;
   home: string | undefined;
+  /** SYSTEM_TREE and HOME_ROOT as this host matches them (on Windows without regard to case, as paths are folded). */
+  systemTree: RegExp;
+  homeRoot: RegExp;
 }
 
+const SYSTEM_TREE_FOLDED = new RegExp(SYSTEM_TREE.source, "i");
+const HOME_ROOT_FOLDED = new RegExp(HOME_ROOT.source, "i");
+
 function rmPaths(platform: NodeJS.Platform): RmPaths {
-  if (platform !== "win32") return { win: false, spell: (p) => p, home: process.env.HOME ? posix.normalize(process.env.HOME) : undefined };
-  // A Windows engine's HOME is unset unless Git Bash started it: the home is the account's profile.
+  if (platform !== "win32") return { win: false, spell: (p) => p, home: process.env.HOME ? posix.normalize(process.env.HOME) : undefined, systemTree: SYSTEM_TREE, homeRoot: HOME_ROOT };
+  // `~` in Git Bash is $HOME, which Git Bash sets to the profile when it is unset: so the profile only without HOME.
   const spell = (p: string) => gitBashPath(p).toLowerCase();
-  return { win: true, spell, home: posix.normalize(spell(homedir())) };
+  return { win: true, spell, home: posix.normalize(spell(process.env.HOME || homedir())), systemTree: SYSTEM_TREE_FOLDED, homeRoot: HOME_ROOT_FOLDED };
 }
 
 /** An rm operand as an absolute, normalized path (`//`, `.` and `..` resolved, no trailing `/`), or undefined when it
@@ -207,7 +213,7 @@ function selfAndAncestors(root: string): string[] {
 function rmTargetDeny(target: string, ctx: RmGuardContext, paths: RmPaths): string | null {
   const folder = globbedFolder(target);
   const home = paths.home;
-  if (folder === "/" || folder === HOME_MARK || folder === home || SYSTEM_TREE.test(folder) || HOME_ROOT.test(folder)) {
+  if (folder === "/" || folder === HOME_MARK || folder === home || paths.systemTree.test(folder) || paths.homeRoot.test(folder)) {
     return RM_ROOT_REASON;
   }
   if (paths.win && (WIN_SYSTEM_TREE.test(folder) || WIN_ROOT.test(folder))) return RM_ROOT_REASON;

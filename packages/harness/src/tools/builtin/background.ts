@@ -1,11 +1,11 @@
 import { redactText } from "../../obs/redact";
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { EventInbox } from "../../events/inbox";
 import { commandLabel } from "../../events/inbox";
 import { hostEnvName } from "../../host";
-import { killTree, treeSpawnOptions } from "../process-tree";
+import { killTree, spawnTree } from "../process-tree";
 import { shellArgv } from "../shell";
 import { type ExecPolicy, leaseFor, revertedNotice } from "../types";
 
@@ -181,13 +181,12 @@ export class BackgroundTasks {
       const timeoutS = Math.max(1, Math.round((opts?.timeoutMs ?? 600_000) / 1000));
       const fd = openSync(outFile!, "a");
       const argv = wrapArgv(opts?.exec, shellArgv(`( sleep ${timeoutS} && kill -TERM -$$ ) 2>/dev/null & eval "$${hostEnvName("MONITOR_CMD")}"`));
-      child = spawn(argv[0]!, argv.slice(1), {
+      child = spawnTree(argv, {
         cwd,
-        ...treeSpawnOptions("outlives"),
         stdio: ["ignore", fd, fd],
         // no lease: a durable monitor outlives this process, so nothing granted to one command could be taken back
         env: { ...(opts?.exec ? opts.exec.env() : process.env), [hostEnvName("MONITOR_CMD")]: command },
-      });
+      }, "outlives");
       closeSync(fd); // the child holds its own copy
       child.unref();
       // R22i: a monitor holds no lease, but what it leaves behind is checked like any command's: when it ends (if
@@ -202,7 +201,7 @@ export class BackgroundTasks {
       // unref (this task is tracked, unlike a durable monitor).
       const argv = wrapArgv(opts?.exec, shellArgv(command));
       const lease = opts?.exec ? leaseFor(opts.exec, command) : undefined;
-      child = spawn(argv[0]!, argv.slice(1), { cwd, ...treeSpawnOptions("ownGroup"), ...(lease ? { env: lease.env } : {}) });
+      child = spawnTree(argv, { cwd, ...(lease ? { env: lease.env } : {}) }, "ownGroup");
       if (lease) {
         child.once("exit", () => void (reverted = lease.release() ?? []));
         child.once("error", () => void lease.release());

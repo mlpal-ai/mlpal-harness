@@ -25,3 +25,15 @@ describe("always ask holds on every path", () => {
     expect(personOnlyAsk({ reason: "an ordinary ask" })).toBe(false);
   });
 });
+
+describe("protected reach is the person's alone (f0fb118: asked in every mode, never run unasked)", () => {
+  const reach: PermissionRequest = { toolName: "Bash", input: { command: "find ~/.yodex -maxdepth 1 | head -3" }, readOnly: false, isEdit: false, principal: { type: "human" } as never };
+  test("the policy asks in every mode, and the ask it makes is person-only, so no judge, grant or mode default answers it", () => {
+    for (const mode of MODES) {
+      const d = createPolicy({ mode })(reach) as { behavior: string; reason?: string; why?: { cause: string; mode?: string } };
+      expect([mode, d.behavior, d.why?.cause]).toEqual([mode, "ask", "protected_reach"]);
+      expect(personOnlyAsk({ reason: d.reason, why: d.why as never })).toBe(true);
+    }
+    expect(personOnlyAsk({ reason: "x", why: { cause: "mode", mode: "cruise", text: "t" } as never })).toBe(false);
+  });
+});

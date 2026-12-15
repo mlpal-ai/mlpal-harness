@@ -392,10 +392,12 @@ export interface AskContext {
 }
 
 /** An ask only the person may answer, one action at a time: a §10 safety edge, a call a policy hook got no verdict
- *  on, or a call that is always the person's (a paid action past its threshold). No judge, session grant, project rule
- *  or live-mode raise stands in for the person's answer. */
+ *  on, a call that is always the person's (a paid action past its threshold), or a command that could reach the
+ *  person's keys (protected reach: "asked in every mode, never run unasked", f0fb118). No judge, session grant,
+ *  project rule or live-mode raise stands in for the person's answer. Found 2026-12-15: without the last, the REPL in
+ *  autopilot re-applied the mode default and ran `find ~/.yodex` unasked, and cruise's judge could allow it. */
 export function personOnlyAsk(ask: AskContext | undefined): boolean {
-  return Boolean(ask?.safetyReason || ask?.noVerdict || ask?.alwaysAsk);
+  return Boolean(ask?.safetyReason || ask?.noVerdict || ask?.alwaysAsk || ask?.why?.cause === "protected_reach");
 }
 
 /** A PreToolUse policy hook's no verdict on the call: the mark the ask carries and the words the person reads. */

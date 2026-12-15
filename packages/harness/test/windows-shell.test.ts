@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
-import { killProcessGroup, killTree, type ProcessHost, treeSpawnOptions } from "../src/tools/process-tree";
+import { killProcessGroup, killTree, type ProcessHost, spawnTree, stopCommand, TREE_MARK, treeSpawnOptions } from "../src/tools/process-tree";
 import { resolveShell, type ShellHost, useShellHost } from "../src/tools/shell";
 
 const WIN_ENV = { ProgramFiles: "C:\\Program Files", ProgramW6432: "C:\\Program Files", "ProgramFiles(x86)": "C:\\Program Files (x86)", LOCALAPPDATA: "C:\\Users\\Ana\\AppData\\Local", SystemRoot: "C:\\Windows" };
@@ -92,7 +92,7 @@ describe("the shell for commands", () => {
   });
 });
 
-function fakeProcesses(platform: NodeJS.Platform, opts: { groupGone?: boolean } = {}): ProcessHost & { calls: string[] } {
+function fakeProcesses(platform: NodeJS.Platform, opts: { groupGone?: boolean; gitBash?: string | null } = {}): ProcessHost & { calls: string[] } {
   const calls: string[] = [];
   return {
     platform,
@@ -102,8 +102,16 @@ function fakeProcesses(platform: NodeJS.Platform, opts: { groupGone?: boolean } 
       if (pid < 0 && opts.groupGone) throw new Error("ESRCH");
     },
     runSync: (file, args) => void calls.push([file, ...args].join(" ")),
+    gitBash: () => (opts.gitBash === undefined ? "C:\\Program Files\\Git\\bin\\bash.exe" : opts.gitBash),
     calls,
   };
+}
+
+/** A live command spawned as on Windows, and the mark it was given (it prints it, then waits to be ended). */
+async function markedChild(): Promise<{ child: ReturnType<typeof spawnTree>; pid: number; mark: string }> {
+  const child = spawnTree(["/bin/sh", "-c", `printf %s "$${TREE_MARK}"; exec sleep 10`], {}, "ownGroup", "win32");
+  const mark = await new Promise<string>((r) => child.stdout.once("data", (d: Buffer) => r(d.toString())));
+  return { child, pid: child.pid!, mark };
 }
 
 describe("stopping a command and what it started", () => {
@@ -120,6 +128,56 @@ describe("stopping a command and what it started", () => {
     const h = fakeProcesses("win32");
     killTree(42, "SIGTERM", h);
     expect(h.calls).toEqual(["C:\\Windows\\System32\\taskkill.exe /PID 42 /T /F", "kill 42 SIGTERM"]);
+  });
+
+  test.skipIf(process.platform === "win32")("Windows: a command carries a fresh mark, and the kill sweeps Git Bash's processes for it after taskkill", async () => {
+    const a = await markedChild();
+    const b = await markedChild();
+    expect(a.mark).toMatch(/^[0-9a-f-]{36}$/);
+    expect(b.mark).not.toBe(a.mark);
+    const h = fakeProcesses("win32");
+    killTree(a.pid, "SIGKILL", h);
+    expect(h.calls[0]).toBe(`C:\\Windows\\System32\\taskkill.exe /PID ${a.pid} /T /F`);
+    expect(h.calls[1]).toStartWith("C:\\Program Files\\Git\\bin\\bash.exe -c for d in /proc/[0-9]*;");
+    expect(h.calls[1]).toContain(`grep -qxz "${TREE_MARK}=$1"`);
+    expect(h.calls[1]).toEndWith(` yodex-tree-sweep ${a.mark}`);
+    expect(h.calls[2]).toBe(`kill ${a.pid} SIGKILL`);
+    // the mark is forgotten once the command has exited and its exit handlers have run
+    for (const { child } of [a, b]) {
+      child.kill("SIGKILL");
+      await new Promise((r) => child.once("close", r));
+    }
+    await new Promise((r) => setImmediate(r));
+    const later = fakeProcesses("win32");
+    killTree(a.pid, "SIGKILL", later);
+    expect(later.calls).toHaveLength(2);
+  });
+
+  test("Windows: no sweep without a mark (a pid we did not spawn) or without Git Bash", () => {
+    const h = fakeProcesses("win32");
+    killTree(99_999_999, "SIGKILL", h);
+    expect(h.calls.map((c) => c.split(" ")[0])).toEqual(["C:\\Windows\\System32\\taskkill.exe", "kill"]);
+  });
+
+  test("stopCommand: Windows ends the tree, not Git's wrapper alone; POSIX ends the command's process", () => {
+    const killed: string[] = [];
+    const child = { pid: 42, kill: (sig: string) => void killed.push(sig) } as unknown as Parameters<typeof stopCommand>[0];
+    const win = fakeProcesses("win32");
+    stopCommand(child, win);
+    expect(win.calls).toEqual(["C:\\Windows\\System32\\taskkill.exe /PID 42 /T /F", "kill 42 SIGKILL"]);
+    expect(killed).toEqual([]);
+    const posix = fakeProcesses("linux");
+    stopCommand(child, posix);
+    expect(posix.calls).toEqual([]);
+    expect(killed).toEqual(["SIGKILL"]);
+  });
+
+  test.skipIf(process.platform === "win32")("POSIX: spawnTree adds no mark and keeps the group options", async () => {
+    const child = spawnTree(["/bin/sh", "-c", `printf %s "\${${TREE_MARK}-unset}"`], {}, "ownGroup", "linux");
+    let out = "";
+    child.stdout.on("data", (d: Buffer) => void (out += d.toString()));
+    await new Promise((r) => child.once("close", r));
+    expect(out).toBe("unset");
   });
 
   test("killProcessGroup never falls back to a reaped pid on POSIX; on Windows it ends the tree", () => {

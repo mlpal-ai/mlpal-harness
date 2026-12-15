@@ -1,5 +1,4 @@
-import { spawn } from "node:child_process";
-import { treeSpawnOptions } from "../tools/process-tree";
+import { spawnTree, stopCommand } from "../tools/process-tree";
 import { commandShell, shellArgv } from "../tools/shell";
 import { isDir } from "../tools/shell-cwd";
 import { FunctionHook } from "../hooks/engine";
@@ -34,13 +33,13 @@ function runShell(
     const argv = exec ? exec.wrap(shellArgv(command)) : shellArgv(command);
     const lease = exec ? leaseFor(exec, command) : undefined;
     const ownGroup = exec?.ownGroup === true;
-    const child = spawn(argv[0]!, argv.slice(1), { cwd, ...treeSpawnOptions(ownGroup ? "ownGroup" : "plain"), ...(lease ? { env: lease.env } : {}) });
+    const child = spawnTree(argv, { cwd, ...(lease ? { env: lease.env } : {}) }, ownGroup ? "ownGroup" : "plain");
     child.once("exit", () => killProcessGroup(ownGroup ? child.pid : undefined));
     let output = "";
     let killed = false;
     const timer = setTimeout(() => {
       killed = true;
-      child.kill("SIGKILL");
+      stopCommand(child);
     }, timeoutMs);
     child.stdout.on("data", (d: Buffer) => (output += d.toString()));
     child.stderr.on("data", (d: Buffer) => (output += d.toString()));

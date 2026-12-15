@@ -4,7 +4,10 @@
  * mlpal-tracker curated/programs/desktop-apps/WINDOWS-VERIFY-2026-12-14.md.
  */
 import { describe, expect, test } from "bun:test";
-import { posix, win32 } from "node:path";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, posix, win32 } from "node:path";
 import { isInside, type PathSystem, realResolve, windowsPathHazard, withinRoots } from "../src/tools/path-system";
 
 /** win32 path rules with a fake disk: `links` maps an existing path (any case) to its real spelling. */
@@ -99,3 +102,15 @@ describe("containment with Windows paths", () => {
     expect(isInside("/anything", "/", sys)).toBe(true);
   });
 });
+
+// Only Windows can show it: the JavaScript realpath keeps a short name and a non-ASCII case as typed (V4, 2026-12-15).
+test.skipIf(process.platform !== "win32")("Windows: a short name and another case of a non-ASCII letter are inside their root", () => {
+  const base = mkdtempSync(join(tmpdir(), "v4-"));
+  const root = join(base, "proj é");
+  mkdirSync(join(root, "src"), { recursive: true });
+  writeFileSync(join(root, "src", "x.ts"), "x");
+  expect(withinRoots(join(base, "PROJ É", "SRC", "X.TS"), [root])).toBe(true);
+  const short = /\s(\S+~\d)\s+proj é/i.exec(execFileSync("cmd", ["/c", "dir", "/x", base], { encoding: "utf8" }))?.[1];
+  if (short) expect(withinRoots(join(base, short, "src", "x.ts"), [root])).toBe(true);
+});
+

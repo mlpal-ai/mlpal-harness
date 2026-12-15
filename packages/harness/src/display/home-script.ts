@@ -1,9 +1,9 @@
-import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { HOME_LIMITS, SYSTEM, type HomeRefreshError } from "@mlpal/harness-protocol";
 import { createPolicy } from "../permission/engine";
 import { type HomeToolCall, scriptCommand } from "../profile/ui";
 import { type PinOptions, pinnedCommand, scrubForIsolation } from "./home-isolate";
-import { treeSpawnOptions } from "../tools/process-tree";
+import { spawnTree } from "../tools/process-tree";
 import { shellArgv } from "../tools/shell";
 import { type ExecPolicy, killProcessGroup, leaseFor } from "../tools/types";
 
@@ -107,10 +107,10 @@ function spawnScript(command: string, exec: ExecPolicy, cwd: string, timeoutMs: 
       signal?.removeEventListener("abort", onAbort);
       resolve(o);
     };
-    let child: ReturnType<typeof spawn>;
+    let child: ChildProcess;
     try {
       const argv = exec.wrap(shellArgv(command));
-      child = spawn(argv[0]!, argv.slice(1), { cwd, env: lease.env, stdio: ["ignore", "pipe", "pipe"], ...treeSpawnOptions("ownGroup") });
+      child = spawnTree(argv, { cwd, env: lease.env, stdio: ["ignore", "pipe", "pipe"] }, "ownGroup");
     } catch (e) {
       void lease.release();
       return resolve({ ok: false, error: "not_started", detail: (e as Error).message, ms: Date.now() - started, stderrBytes: 0, stderrTail: "" });

@@ -1,9 +1,8 @@
-import { spawn } from "node:child_process";
 import { type ExecPolicy, killProcessGroup, leaseFor } from "../tools/types";
 import { type ModelClient, type ModelResult, SIDE_CALL_EFFORT } from "../gateway/client";
 import { type Logger, silentLogger } from "../obs/logger";
 import { type Metrics, noopMetrics } from "../obs/metrics";
-import { treeSpawnOptions } from "../tools/process-tree";
+import { spawnTree, stopCommand } from "../tools/process-tree";
 import { commandShell, shellArgv } from "../tools/shell";
 import { isDir } from "../tools/shell-cwd";
 import type { Hook, HookContext, HookEvent, HookInput, HookResult, HookWhen, NoVerdictReason } from "./types";
@@ -169,11 +168,11 @@ export class CommandHook implements Hook {
       const argv = this.exec ? this.exec.wrap(shellArgv(this.command)) : shellArgv(this.command);
       const lease = this.exec ? leaseFor(this.exec, this.command) : undefined;
       const ownGroup = this.exec?.ownGroup === true;
-      const child = spawn(argv[0]!, argv.slice(1), { cwd: ctx.cwd, ...treeSpawnOptions(ownGroup ? "ownGroup" : "plain"), ...(lease ? { env: lease.env } : {}) });
+      const child = spawnTree(argv, { cwd: ctx.cwd, ...(lease ? { env: lease.env } : {}) }, ownGroup ? "ownGroup" : "plain");
       child.once("exit", () => killProcessGroup(ownGroup ? child.pid : undefined));
       let stdout = "";
       let stderr = "";
-      const timer = setTimeout(() => child.kill("SIGKILL"), this.timeoutMs);
+      const timer = setTimeout(() => stopCommand(child), this.timeoutMs);
 
       child.stdout.on("data", (d: Buffer) => (stdout += d.toString()));
       child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
