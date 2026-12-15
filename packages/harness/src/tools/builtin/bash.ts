@@ -1,8 +1,7 @@
-import { spawn } from "node:child_process";
 import { z } from "zod";
 import { backgroundTasks } from "./background";
 import { backgroundAgents } from "../../subagent/background";
-import { treeSpawnOptions } from "../process-tree";
+import { spawnTree, stopCommand } from "../process-tree";
 import { commandShell, shellArgv } from "../shell";
 import { shellCwd } from "../shell-cwd";
 import { contextRoots, defineTool, err, killProcessGroup, leaseFor, ok, revertedNotice, type ToolContext } from "../types";
@@ -56,7 +55,7 @@ function run(
     const where = shellCwd(ctx.cwd, contextRoots(ctx));
     // R22i: under a sandbox that asks for it, the command is its own process group, killed when it returns
     const ownGroup = ctx.exec?.ownGroup === true;
-    const child = spawn(argv[0]!, argv.slice(1), { cwd: where.cwd, ...treeSpawnOptions(ownGroup ? "ownGroup" : "plain"), ...(lease ? { env: lease.env } : {}) });
+    const child = spawnTree(argv, { cwd: where.cwd, ...(lease ? { env: lease.env } : {}) }, ownGroup ? "ownGroup" : "plain");
     const killGroup = () => killProcessGroup(ownGroup ? child.pid : undefined);
     // Held until the process itself exits (adopted or not); a grandchild left running loses what was granted.
     let reverted: string[] = [];
@@ -112,7 +111,7 @@ function run(
     }, timeoutMs);
 
     const onAbort = () => {
-      child.kill("SIGKILL");
+      stopCommand(child);
       killGroup();
     };
     ctx.signal?.addEventListener("abort", onAbort, { once: true });
