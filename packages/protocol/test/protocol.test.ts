@@ -50,6 +50,9 @@ import {
   type PendingQueuedRun,
   type QueuedFrame,
   type ServerCapability,
+  type HopInfo,
+  type MineHop,
+  type MineHopsUnavailable,
   type WithdrawMessage,
   type WithdrawnFrame,
   type HopView,
@@ -654,10 +657,29 @@ describe("0.36.0 (standing allows: list and revoke what a person allowed; additi
   });
 });
 
-describe("0.42.0 (the serve's chosen default model, on ready; additive)", () => {
+describe("0.42.0 (a person's own HOPs on their own computer; the serve's chosen default model on ready; additive)", () => {
   test("version", () => {
     expect(HARNESS_PROTOCOL_VERSION).toBe("0.42.0");
     expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.42.0");
+  });
+
+  test("the listing, its refusal, an install and an installed row's origin survive the wire; an older serve sends none", () => {
+    const capability: ServerCapability = "hops_mine";
+    const hop: MineHop = { id: "ohv_1", name: "orders-planner", version: "0.2.0", size: 1234, createdAt: "2026-12-16T10:00:00+00:00", versions: 2, installed: "0.1.0" };
+    const listed = { type: "mine_hops", requestId: "r1", state: "ok", hops: [hop] } satisfies ServerMessage;
+    const refused = { type: "mine_hops", requestId: "r2", state: "unavailable", reason: "session_required", message: "Your own HOPs are not available on this computer yet." } satisfies ServerMessage;
+    const installed = { type: "hop_installed", requestId: "r3", hop: "orders-planner@0.2.0", existed: false } satisfies ServerMessage;
+    const asks: ClientMessage[] = [{ type: "list_mine_hops", requestId: "r1" }, { type: "install_mine_hop", requestId: "r3", id: "ohv_1" }];
+    const row: HopInfo = { name: "orders-planner", version: "0.2.0", source: "user", origin: "mine", current: false, warm: false };
+    const older: HopInfo = { name: "coding", version: "1.0.0", source: "builtin", current: true, warm: true };
+    // @ts-expect-error a refusal is one of the stable reasons
+    const odd: MineHopsUnavailable = "forbidden";
+    // @ts-expect-error a row is installed from the person's account or says nothing
+    const elsewhere: HopInfo = { ...older, origin: "catalog" };
+    const code: ErrorCode = "mine_install_failed";
+    const back = JSON.parse(JSON.stringify({ listed, refused, installed, asks, row, older })) as Record<string, unknown>;
+    expect(back).toEqual({ listed, refused, installed, asks, row, older });
+    expect([capability, (back.older as HopInfo).origin, odd, elsewhere.name, code]).toEqual(["hops_mine", undefined, "forbidden", "coding", "mine_install_failed"]);
   });
 
   test("a serve started on a model says so; one started without a model, or an older one, sends none", () => {

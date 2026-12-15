@@ -2,11 +2,16 @@
 
 ## Unreleased
 
-### Protocol 0.42.0: the serve's chosen default model; a reviewed ask's words (2026-12-15)
+### Protocol 0.42.0: a person's own HOPs on their own computer; the serve's chosen default model; a reviewed ask's words (2026-12-15)
 
+- Capability `hops_mine` (hops-mine.ts), offered by a serve on a person's own computer only: `list_mine_hops` →
+  `mine_hops` (one row per HOP name the person uploaded to MLPal, its newest version, or `state: "unavailable"` with a
+  stable reason and the serve's own calm line), `install_mine_hop` → `hop_installed`, and error codes
+  `mine_unavailable`, `mine_not_found`, `mine_install_failed`. A `hops` row may carry `origin: "mine"`. Additive: an
+  older client never asks, and strips the new field.
 - `ready.defaultModel` (additive): the model a run that names none runs on, sent when the person started the serve on
   one (`yodex serve --model`). A client names it as the default ahead of the HOP's declared model when the HOP's list
-  carries it. Absent: the client keeps its own rule. `HARNESS_PROTOCOL_VERSION` and the protocol package are 0.42.0.
+  carries it. Absent: the client keeps its own rule.
 - `reviewedWhy(why, verdict, reason)`: a mode's ask that the host's quick review (the permission judge) would not
   clear, objected or unsure, in the words of a mode with a review in front of it, with `why.judge` its reason.
   `modeWhy`'s sentence stays the mode's without a review. `AskWhy.judge` now covers an unsure verdict too.
