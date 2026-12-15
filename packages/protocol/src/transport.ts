@@ -743,6 +743,11 @@ export type ServerMessage =
       machine?: ReadyMachine;
       /** 0.40.0 (capability "web_search_state"). Absent from an older server: a client assumes nothing about web search. */
       webSearch?: ReadyWebSearch;
+      /** 0.42.0: the model a run that names none runs on, sent when the person started this serve on one
+       *  (`yodex serve --model`). A client names it as the default ahead of the HOP's declared model, when the HOP's
+       *  list carries it, so a run started from the page is not put on another model than the one they chose.
+       *  Absent: the client keeps its own rule. */
+      defaultModel?: string;
     }
   /** `childSessionId` (capability "subagents"): `event` belongs to that sub-agent of `sessionId`
    *  and rides the parent's connection while the child runs. */
@@ -1035,4 +1040,4 @@ export const CLOSE_PRINCIPAL_REFUSED = { code: 4403, reason: "principal refused"
 
 /** This package's version, sent as `ready.engine.harnessProtocol`. Kept equal to package.json
  *  (a test checks). */
-export const HARNESS_PROTOCOL_VERSION = "0.41.0";
+export const HARNESS_PROTOCOL_VERSION = "0.42.0";

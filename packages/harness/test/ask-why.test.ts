@@ -13,6 +13,7 @@ import { GatewayError, type ModelClient, type ModelResult } from "../src/gateway
 import { FunctionHook, HookEngine } from "../src/hooks/engine";
 import { AgentSession, type AgentConfig, type AskContext, heldCall } from "../src/loop/agent";
 import { effectiveEntries } from "../src/loop/messages";
+import { modeWhy, reviewedWhy } from "../src/permission/ask-why";
 import { createPolicy, defaultForMode, type PermissionRequest } from "../src/permission/engine";
 import { LocalStore } from "../src/store/local";
 import { ToolRegistry } from "../src/tools/registry";
@@ -25,6 +26,20 @@ describe("the policy says why it asks, for every ask kind", () => {
     expect(await createPolicy({ mode: "manual" })(req("Bash", { command: "npm run build" }))).toMatchObject({ behavior: "ask", why: { cause: "mode", mode: "manual", text: expect.stringContaining("Manual mode") } });
     expect(await createPolicy({ mode: "cruise" })(req("WebFetch", { url: "https://example.com" }))).toMatchObject({ behavior: "ask", why: { cause: "mode", mode: "cruise", text: expect.stringContaining("Cruise mode") } });
     expect(defaultForMode("manual", req("Bash", { command: "make" }))).toMatchObject({ why: { cause: "mode", mode: "manual" } });
+  });
+
+  test("a mode's ask a quick review would not clear says the review runs most commands, and why it held this one", () => {
+    const concern = reviewedWhy(modeWhy("cruise"), "deny", "removes a bucket outside the workspace");
+    expect(concern).toEqual({
+      cause: "mode",
+      mode: "cruise",
+      judge: "removes a bucket outside the workspace",
+      text: "Cruise mode runs reads and file edits on its own, and other commands after a quick review; the review has a concern about this one, so you decide.",
+    });
+    expect(reviewedWhy(modeWhy("cruise"), "unsure", "judge timed out after 8s").text).toEndWith("; the review did not clear this one, so you decide.");
+    expect(reviewedWhy(modeWhy("autopilot"), "unsure", "applies infrastructure").text).toStartWith("Autopilot runs on its own. With no sandbox on this computer, a quick review checks");
+    // Without a review the mode's own sentence stands: cruise asks before every command that could change something.
+    expect(modeWhy("cruise").text).toContain("asks before commands that could change something");
   });
 
   test("always_ask: the tool's own reason is the detail, in any mode that asks", async () => {

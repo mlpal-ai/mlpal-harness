@@ -654,11 +654,21 @@ describe("0.36.0 (standing allows: list and revoke what a person allowed; additi
   });
 });
 
-describe("0.41.0 (a home block's needs and platform source; additive)", () => {
+describe("0.42.0 (the serve's chosen default model, on ready; additive)", () => {
   test("version", () => {
-    expect(HARNESS_PROTOCOL_VERSION).toBe("0.41.0");
-    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.41.0");
+    expect(HARNESS_PROTOCOL_VERSION).toBe("0.42.0");
+    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.42.0");
   });
+
+  test("a serve started on a model says so; one started without a model, or an older one, sends none", () => {
+    const chosen = { type: "ready", protocol: "yodex/2", defaultModel: "gpt-6-luna" } satisfies ServerMessage;
+    const plain = { type: "ready", protocol: "yodex/2" } satisfies ServerMessage;
+    const back = JSON.parse(JSON.stringify([chosen, plain])) as ServerMessage[];
+    expect(back.map((m) => (m.type === "ready" ? m.defaultModel : null))).toEqual(["gpt-6-luna", undefined]);
+  });
+});
+
+describe("0.41.0 (a home block's needs and platform source; additive)", () => {
 
   test("a block not run for a need, a trust offer's sources and describe_hop's view survive the wire; an older serve sends none", () => {
     const capability: ServerCapability = "home_needs";

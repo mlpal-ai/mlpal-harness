@@ -31,7 +31,8 @@ export interface AskWhy {
   safetyReason?: string;
   /** `no_verdict`: the policy check that could not decide, by its id. */
   hook?: string;
-  /** Set by a host whose permission judge (cruise) looked first and would not run the call unasked: its reason. */
+  /** Set by a host whose permission judge looked first and would not run the call unasked (an objection, or unsure):
+   *  its reason. With it, `text` is the host's sentence for a mode with a review in front of it. */
   judge?: string;
   /** One plain sentence for the cause (and mode): the same for every call it applies to. */
   text: string;

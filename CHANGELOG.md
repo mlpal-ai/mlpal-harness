@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Protocol 0.42.0: the serve's chosen default model; a reviewed ask's words (2026-12-15)
+
+- `ready.defaultModel` (additive): the model a run that names none runs on, sent when the person started the serve on
+  one (`yodex serve --model`). A client names it as the default ahead of the HOP's declared model when the HOP's list
+  carries it. Absent: the client keeps its own rule. `HARNESS_PROTOCOL_VERSION` and the protocol package are 0.42.0.
+- `reviewedWhy(why, verdict, reason)`: a mode's ask that the host's quick review (the permission judge) would not
+  clear, objected or unsure, in the words of a mode with a review in front of it, with `why.judge` its reason.
+  `modeWhy`'s sentence stays the mode's without a review. `AskWhy.judge` now covers an unsure verdict too.
+
 ### Autopilot keeps the judge where nothing confines it; project settings wait for trust (2026-12-15)
 
 For yodex 0.11.0's no-sandbox default on a person's own computer (the founder's decision of 15 Dec 2026).
