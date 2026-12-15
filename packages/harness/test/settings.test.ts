@@ -62,7 +62,7 @@ describe("loadSettings layering", () => {
       join(cwd, ".yodex", "settings.json"),
       JSON.stringify({ permissions: { deny: ["Bash(rm*)"], allow: ["Bash(git*)"] } }),
     );
-    const s = loadSettings({ home, cwd, env: {}, projectTrusted: () => true });
+    const s = loadSettings({ home, cwd, env: {} });
     expect(s.permissions.deny).toContain("Bash(rm*)");
     expect(s.permissions.allow).toContain("Bash(git*)");
   });
@@ -141,13 +141,13 @@ describe("sessionStore (engine store, plan §2)", () => {
   test("a project's remote backend merges over the user's file", async () => {
     await writeFile(join(home, ".yodex", "config.json"), JSON.stringify({ sessionStore: { url: "http://session-store:7100/v1", leaseTtlS: 30 } }));
     await writeFile(join(cwd, ".yodex", "settings.json"), JSON.stringify({ sessionStore: { backend: "remote", tokenFile: "/run/secrets/session_store_jwt" } }));
-    expect(loadSettings({ home, cwd, env: {}, projectTrusted: () => true }).sessionStore).toMatchObject({ backend: "remote", url: "http://session-store:7100/v1", leaseTtlS: 30, tokenFile: "/run/secrets/session_store_jwt" });
+    expect(loadSettings({ home, cwd, env: {} }).sessionStore).toMatchObject({ backend: "remote", url: "http://session-store:7100/v1", leaseTtlS: 30, tokenFile: "/run/secrets/session_store_jwt" });
   });
 
   test("validation: an unknown backend, a bad url and a lease over P1's 60 s throw", async () => {
     for (const bad of [{ backend: "s3" }, { url: "not a url" }, { leaseTtlS: 61 }, { leaseTtlS: 0 }, { deltaFlushMs: -1 }]) {
       await writeFile(join(cwd, ".yodex", "settings.json"), JSON.stringify({ sessionStore: bad }));
-      expect(() => loadSettings({ home, cwd, env: {}, projectTrusted: () => true })).toThrow();
+      expect(() => loadSettings({ home, cwd, env: {} })).toThrow();
     }
   });
 });

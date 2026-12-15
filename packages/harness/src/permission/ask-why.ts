@@ -22,6 +22,11 @@ export function alwaysAskWhy(mode: PermissionMode, detail: string): AskWhy {
   return withDetail({ cause: "always_ask", mode, text: "This tool asks you first for this call, in every mode." }, detail);
 }
 
+/** A write to the harness's own configuration (safety.ts PROTECTED_CONFIG): the person's, as a reach for their keys is. */
+export function protectedConfigWhy(mode: PermissionMode, detail: string): AskWhy {
+  return withDetail({ cause: "protected_reach", mode, text: "This changes the harness's own settings, rules or connectors, so it is asked in every mode." }, detail);
+}
+
 export function protectedReachWhy(mode: PermissionMode, detail: string): AskWhy {
   return withDetail({ cause: "protected_reach", mode, text: "This command could reach your keys or credentials, so it is asked in every mode." }, detail);
 }

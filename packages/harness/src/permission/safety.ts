@@ -292,6 +292,45 @@ export function contentSafetyDeny(path: string): string | null {
 }
 
 /**
+ * The harness's own configuration, which decides modes, rules, hooks and MCP servers for every later session: a
+ * project's (or the home's) `.yodex/` and `.claude/`, and `.mcp.json`. With the sandbox these were read-only inside
+ * the session's folders; the architecture review of 15 Dec 2026 found nothing held them without it. A write the agent
+ * makes there, by a file tool or a shell redirect, is the person's to approve in every mode (local-first 0.11). The
+ * trees the agent authors as content (a project's HOPs, skills, agents, commands and output styles) are left out, so a
+ * HOP project's work is not asked file by file.
+ */
+const PROTECTED_CONFIG = /(^|\/)\.(yodex|claude)\/(?!(hops|skills|agents|commands|output-styles)(\/|$))|(^|\/)\.(yodex|claude)$|(^|\/)\.mcp\.json$/;
+
+/** The engine's own trust grants: run by the agent, they would apply a clone's settings, hooks or a pack's servers. */
+const TRUST_GRANT = /^(?:\S*\/)?yodex(?:\.exe)?\s+(?:trust(?:\s|$)(?!\s*show\b)|hooks\s+approve\b|plugin\s+approve\b)/i;
+
+/** Why writing `path` is the person's to approve (PROTECTED_CONFIG), else null. */
+export function protectedConfigWrite(path: string): string | null {
+  const p = foldName(path.replace(/\\/g, "/"));
+  return PROTECTED_CONFIG.test(p) ? `${path} is the harness's own configuration` : null;
+}
+
+/** The first protected configuration path a command writes, by a redirect or as an operand of a command that is not
+ *  read-only (`cp x .yodex/settings.json`, `sed -i … .mcp.json`), else null. A backstop on literal spellings. */
+export function protectedConfigCommand(command: string, readOnly: (sub: string) => boolean): string | null {
+  for (const sub of splitShellCommands(command)) {
+    if (TRUST_GRANT.test(sub.trim())) return `${sub.trim()} grants trust that only the person may give`;
+  }
+  for (const target of redirectTargets(command)) {
+    const hit = protectedConfigWrite(target);
+    if (hit) return hit;
+  }
+  for (const sub of splitShellCommands(command)) {
+    if (readOnly(sub)) continue;
+    for (const word of sub.split(/\s+/)) {
+      const hit = protectedConfigWrite(word.replace(/^['"]|['"]$/g, "").replace(/^[^=]*=/, ""));
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+/**
  * REVIEW-3 (corrected ruling on RQ-6(a)), modelled on the workspace image's guard file
  * (mlpal-workspace-image config/permissions/workspace-guard.json): name the secret files and deny them; catch what could
  * reach them without naming them and ask; leave everything else under ~/.yodex alone, because the skills of installed

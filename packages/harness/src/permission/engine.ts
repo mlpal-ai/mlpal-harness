@@ -1,11 +1,11 @@
 import type { AnswerScope, AnsweredBy, Author, AskWhy, ToolAskDetail } from "@mlpal/harness-protocol";
-import { alwaysAskWhy, modeWhy, protectedReachWhy, safetyWhy, uncheckedRuleWhy } from "./ask-why";
+import { alwaysAskWhy, modeWhy, protectedConfigWhy, protectedReachWhy, safetyWhy, uncheckedRuleWhy } from "./ask-why";
 import { isReadOnlyShell } from "./readonly-shell";
 import { containmentDeny } from "./containment";
 import { DEFAULT_UNREADABLE } from "../sandbox/spec";
 import type { AskContext } from "../loop/agent";
 import { shellCwd } from "../tools/shell-cwd";
-import { catastrophicDeny, contentSafetyDeny, protectedReachAsk, protectedReadDeny, redirectTargets } from "./safety";
+import { catastrophicDeny, contentSafetyDeny, protectedConfigCommand, protectedConfigWrite, protectedReachAsk, protectedReadDeny, redirectTargets } from "./safety";
 import type { Logger } from "../obs/logger";
 import { bashAsWritten, type Decomposed, type DecomposedCommand, decomposeBash, normalizeBashPattern, refusesAutoApproval, UNKNOWN } from "./shell-decompose";
 // Type-only: no runtime cycle even though safety-envelope imports globMatch from here.
@@ -176,6 +176,12 @@ export function createPolicy(config: PermissionConfig): CanUseTool {
     if (req.toolName === "Bash") {
       const reach = protectedReachAsk(String(req.input.command ?? ""), req.cwd !== undefined ? { cwd: shellCwd(req.cwd, req.roots ?? []).cwd } : {});
       if (reach) return { behavior: "ask", reason: reach, why: protectedReachWhy(config.mode, reach) };
+    }
+    // local-first 0.11: the harness's own configuration is the person's to change, sandbox or not (safety.ts
+    // PROTECTED_CONFIG); recon and a read-only run refuse it below as they refuse every change.
+    if (config.mode !== "recon" && config.readOnlyRun !== true) {
+      const conf = req.toolName === "Bash" ? protectedConfigCommand(String(req.input.command ?? ""), isReadOnlyShell) : req.isEdit && typeof req.input.path === "string" ? protectedConfigWrite(req.input.path) : null;
+      if (conf) return { behavior: "ask", reason: conf, why: protectedConfigWhy(config.mode, conf) };
     }
     // The safety envelope decides after the host/user denials (it can never widen them) and before
     // allow rules + the mode default (an in-envelope allow is autonomous, so it bypasses them).

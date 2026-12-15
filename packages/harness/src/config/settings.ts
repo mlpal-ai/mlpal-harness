@@ -413,36 +413,29 @@ export interface SettingsInputs {
   cwd: string;
   env: Record<string, string | undefined>;
   flags?: SettingsFlags;
-  /** Whether the person trusts this folder's project settings as they are now (`ProjectHeld.sig`). Absent: not
-   *  trusted, so the keys in PROJECT_TRUST_KEYS are held back. */
+  /**
+   * On a person's own computer: whether they trust this folder's project settings as they are now (`ProjectHeld.sig`).
+   * Present, PROJECT_TRUST_KEYS wait for it and PROJECT_NEVER_KEYS are never read from the file. Absent (a hosted
+   * engine, a workspace pod, whose own boundary decides), the file applies whole, as before 0.11.
+   */
   projectTrusted?: (sig: string) => boolean;
 }
 
 /**
  * Keys a project's `.yodex/settings.json` may set only once the person trusts that folder's file as it is (local-first
- * 0.11): a cloned repo is someone else's file, and each of these lowers a safety layer (mode, sandbox, allow rules, the
- * judge, the HOP), sends the person's keys or data to an address it names, or runs a program unasked. Hooks and MCP
- * servers have gates of their own (yodex hooks-trust.ts, trust.ts); deny rules only tighten, and the rest is look and
- * feel. The person's own config, the environment and flags are never held.
+ * 0.11): a cloned repo, or a file the agent wrote, is not the person's, and each of these lowers a safety layer (mode,
+ * sandbox, allow rules, the judge, the HOP) or runs a program unasked. Hooks and MCP servers have gates of their own
+ * (yodex hooks-trust.ts, trust.ts); deny rules only tighten, and the rest is look and feel. The person's own config,
+ * the environment and flags are never held.
  */
-export const PROJECT_TRUST_KEYS = [
-  "mode",
-  "profile",
-  "sandbox",
-  "permissions.allow",
-  "permissions.judge",
-  "gateway",
-  "auth",
-  "platform",
-  "sessionStore",
-  "memory.graphUrl",
-  "telemetry.push",
-  "telemetry.otelEndpoint",
-  "telemetry.otelHeaders",
-  "statusline.command",
-  "verify.command",
-  "lsp.servers",
-] as const;
+export const PROJECT_TRUST_KEYS = ["mode", "profile", "sandbox", "permissions.allow", "permissions.judge", "statusline.command", "verify.command", "lsp.servers"] as const;
+
+/**
+ * Keys a project file never sets on a person's own computer, trusted or not: each names where the person's keys,
+ * sessions or telemetry are sent (the account key goes as a Bearer to `auth.baseUrl`). They come from the person's
+ * ~/.yodex/config.json, the environment or a flag only.
+ */
+export const PROJECT_NEVER_KEYS = ["gateway", "auth", "platform", "sessionStore", "memory.graphUrl", "telemetry.push", "telemetry.otelEndpoint", "telemetry.otelHeaders"] as const;
 
 /** What a project's settings file sets that waits for the person's trust: the keys, and the signature trusting it records. */
 export interface ProjectHeld {
@@ -454,18 +447,24 @@ export interface ProjectHeld {
  *  the file sets none of PROJECT_TRUST_KEYS. */
 export function projectHeldOf(project: Record<string, unknown>): { held: ProjectHeld; rest: Record<string, unknown> } | null {
   const rest = structuredClone(project);
+  const taken = takeKeys(rest, PROJECT_TRUST_KEYS);
+  const keys = Object.keys(taken);
+  if (!keys.length) return null;
+  return { held: { keys, sig: createHash("sha256").update(JSON.stringify(canonical(taken))).digest("hex") }, rest };
+}
+
+/** Removes `paths` (dotted) from `obj` in place; returns what was there, by path. */
+function takeKeys(obj: Record<string, unknown>, paths: readonly string[]): Record<string, unknown> {
   const taken: Record<string, unknown> = {};
-  for (const path of PROJECT_TRUST_KEYS) {
+  for (const path of paths) {
     const parts = path.split(".");
-    const parent = parts.slice(0, -1).reduce<unknown>((o, k) => (isObj(o) ? o[k] : undefined), rest);
+    const parent = parts.slice(0, -1).reduce<unknown>((o, k) => (isObj(o) ? o[k] : undefined), obj);
     const leaf = parts.at(-1)!;
     if (!isObj(parent) || !(leaf in parent)) continue;
     taken[path] = parent[leaf];
     delete parent[leaf];
   }
-  const keys = Object.keys(taken);
-  if (!keys.length) return null;
-  return { held: { keys, sig: createHash("sha256").update(JSON.stringify(canonical(taken))).digest("hex") }, rest };
+  return taken;
 }
 
 function canonical(v: unknown): unknown {
@@ -507,7 +506,7 @@ function readJsonFile(path: string): Obj | null {
  *  display and cross-scope conflict diagnostics. */
 export function loadSettings(
   inp: SettingsInputs,
-): Settings & { mcpOrigins: Record<string, McpOrigin[]>; modelPinned: boolean; raw: Record<string, unknown>; projectHeld: ProjectHeld | null } {
+): Settings & { mcpOrigins: Record<string, McpOrigin[]>; modelPinned: boolean; raw: Record<string, unknown>; projectHeld: ProjectHeld | null; projectRefused: string[] } {
   const layers: Obj[] = [];
 
   const globalPath = hostDir(inp.home, "config.json");
@@ -516,8 +515,10 @@ export function loadSettings(
 
   const projectPath = hostDir(inp.cwd, "settings.json");
   const project = readJsonFile(projectPath);
-  const split = project ? projectHeldOf(project) : null;
-  const projectHeld = split && !inp.projectTrusted?.(split.held.sig) ? split.held : null;
+  const gated = inp.projectTrusted !== undefined;
+  const projectRefused = gated && project ? Object.keys(takeKeys(project, PROJECT_NEVER_KEYS)) : [];
+  const split = gated && project ? projectHeldOf(project) : null;
+  const projectHeld = split && !inp.projectTrusted!(split.held.sig) ? split.held : null;
   if (project) layers.push(projectHeld ? split!.rest : project);
 
   const envLayer: Obj = {};
@@ -563,5 +564,5 @@ export function loadSettings(
 
   // `raw` is the merged pre-defaults object: the record of what the user EXPLICITLY set,
   // used by profile lock enforcement (schema defaults never count as user intent).
-  return { ...settingsSchema.parse(merged), mcpOrigins, modelPinned: merged.model !== undefined, raw: merged, projectHeld };
+  return { ...settingsSchema.parse(merged), mcpOrigins, modelPinned: merged.model !== undefined, raw: merged, projectHeld, projectRefused };
 }
