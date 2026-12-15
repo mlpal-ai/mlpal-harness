@@ -133,3 +133,6 @@ export * from "./subagent/agents";
 export * from "./workflow/index";
 export { createPeerTools, livePeers, resolvePeer, runsConfined, wakeCandidates } from "./tools/builtin/peers";
 export { isReadOnlyShell } from "./permission/readonly-shell";
+export { PrivateFileError, writePrivateFile, type PrivateFileHost } from "./store/private-file";
+export { commandShell, resolveShell, type ShellHost, type ShellResolution } from "./tools/shell";
+export { windowsPathHazard } from "./tools/path-system";
