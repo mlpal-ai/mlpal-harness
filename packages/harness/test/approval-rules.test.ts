@@ -173,12 +173,12 @@ describe("D-27, the reviewer's additions", () => {
     expect(await fires("Bash(bash deploy.sh*)", "Bash", { command: "bash deploy.sh" })).toBe(true);
   });
 
-  test("the refusal names the rule and the sub-command that matched, or the undecomposable form", async () => {
+  test("the refusal names the rule and the sub-command that matched, or says the rule could not be checked and why", async () => {
     const policy = createPolicy({ mode: "manual", deny: ["Bash(rm*)", "Bash(git push*)"] });
     const reason = async (command: string) => ((await policy({ toolName: "Bash", input: { command } } as never)) as { reason?: string }).reason;
     expect(await reason("sh -c 'ls; git push origin main'")).toBe('denied by rule "Bash(git push*)": git push origin main');
-    expect(await reason("eval 'git push'")).toBe(`denied by rule "Bash(rm*)": undecomposable: eval git push`);
-    expect(await reason("$cmd x")).toContain("undecomposable: $cmd x (an expansion as the command name)");
+    expect(await reason("eval 'git push'")).toBe('refused: rule "Bash(rm*)" cannot be checked: the rules cannot read what `eval git push` would run');
+    expect(await reason("$cmd x")).toContain("the rules cannot read what `$cmd x (an expansion as the command name)` would run");
   });
 
   test("an allow rule sees the same commands, and never approves an undecomposable one", async () => {

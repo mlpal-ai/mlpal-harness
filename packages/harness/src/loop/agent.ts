@@ -2667,8 +2667,10 @@ export class AgentSession {
       this.observed(req, d, "headless_park");
       throw new SafetyParkSignal(parkCommand(req.input), d.safetyReason ?? "approval_required", call, parkedCall(req), undecided ? { noVerdict: undecided.noVerdict, detail: undecided.text } : undefined, d.why);
     }
+    // The refusal says why the call needed a person, in the words the person would have been asked with.
+    const why = undecided?.text ?? d.reason;
     return {
-      decision: this.observed(req, { behavior: "deny", reason: `approval required but running non-interactively${undecided ? `: ${undecided.text}` : ""}`, source: "mode" }, "headless_refused"),
+      decision: this.observed(req, { behavior: "deny", reason: `approval required but running non-interactively${why ? `: ${why}` : ""}`, source: "mode" }, "headless_refused"),
       via: "headless_refused",
     };
   }

@@ -1,7 +1,7 @@
 import type { AnswerScope, AnsweredBy, Author, AskWhy, ToolAskDetail } from "@mlpal/harness-protocol";
-import { alwaysAskWhy, modeWhy, protectedConfigWhy, protectedReachWhy, safetyWhy, uncheckedRuleWhy } from "./ask-why";
+import { alwaysAskWhy, containmentWhy, modeWhy, protectedConfigWhy, protectedReachWhy, safetyWhy, uncheckedRuleWhy } from "./ask-why";
 import { isReadOnlyShell } from "./readonly-shell";
-import { containmentDeny } from "./containment";
+import { containmentAsk, containmentDeny } from "./containment";
 import { DEFAULT_UNREADABLE } from "../sandbox/spec";
 import type { AskContext } from "../loop/agent";
 import { shellCwd } from "../tools/shell-cwd";
@@ -147,27 +147,45 @@ export function createPolicy(config: PermissionConfig): CanUseTool {
     if (req.isGlobalMemory === true && (config.mode === "recon" || config.readOnlyRun === true)) {
       return { behavior: "deny", reason: "a read-only run cannot write a global memory: use scope project", source: "mode" };
     }
-    // Autopilot asks nobody, so the containment-escape routes (cloud metadata, curl-pipe-shell,
-    // privilege escalation, persistence, credential dumps) are refused outright there. In every
-    // other mode the same commands reach the human through the mode default.
-    if (config.mode === "autopilot" && req.toolName === "Bash") {
+    const unconfined = config.confinement === "unconfined";
+    // Inside a sandbox autopilot asks nobody, so the containment-escape routes (cloud metadata, curl-pipe-shell,
+    // privilege escalation, persistence, credential dumps) are refused outright there. In every other mode, and
+    // wherever nothing confines commands, the same commands reach the person (below, and the mode default).
+    if (config.mode === "autopilot" && !unconfined && req.toolName === "Bash") {
       const c = containmentDeny(String(req.input.command ?? ""));
       if (c) return { behavior: "deny", reason: c, source: "hard_deny" };
     }
 
-    // A Write/Edit deny the call's redirections cannot be checked against (a non-literal target, an undecomposable
-    // line) leaves the call to a human: nothing below may allow it.
+    // A deny the call cannot be checked against leaves the call to a person: nothing below may allow it, the judge
+    // included. A Write/Edit deny on a non-literal redirect target, always; a Bash pattern on a line that cannot be
+    // read (`sudo …`, `eval …`, a shell reading stdin) where nothing confines commands. Where something does, that line
+    // is refused as before 0.11, with the real reason: it fired because the line could not be read, not because it
+    // matched (a refusal of `sudo -n true` once named `Bash(*~/.mlpal*)`).
+    const opaque = req.toolName === "Bash" ? bashSubjects(String(req.input.command ?? "")).opaque : null;
     let unchecked: { rule: string; text: string } | null = null;
     for (const rule of deny) {
       const hit = ruleMatch(rule, req, config.logger);
+      if (hit !== null && opaque !== null && rule.match(DENY_RULE)?.[2] !== undefined) {
+        const text = `rule "${rule}" cannot be checked: the rules cannot read what \`${opaque.slice(0, 120)}\` would run`;
+        if (!unconfined) return { behavior: "deny", reason: `refused: ${text}`, source: "deny_rule" };
+        unchecked ??= { rule, text };
+        continue;
+      }
       if (hit !== null) return { behavior: "deny", reason: `denied by rule "${rule}"${hit ? `: ${hit}` : ""}`, source: "deny_rule" };
       if (unchecked === null) {
         const text = uncheckedWriteRule(rule, req);
         if (text !== null) unchecked = { rule, text };
       }
     }
+    // local-first 0.11: with nothing confining commands, a containment route is the person's in every mode that may
+    // change anything (recon and a read-only run refuse it below as they refuse every change), never the judge's.
+    if (unconfined && req.toolName === "Bash" && config.mode !== "recon" && config.readOnlyRun !== true) {
+      const c = containmentAsk(String(req.input.command ?? ""));
+      if (c) return { behavior: "ask", reason: c, why: containmentWhy(config.mode, c) };
+    }
+    // An unchecked rule's ask replaces any answer short of a deny: a mode's ask would be the judge's to answer.
     const unlessUnchecked = (d: Decision): Decision =>
-      unchecked !== null && d.behavior === "allow" ? { behavior: "ask", reason: unchecked.text, why: uncheckedRuleWhy(config.mode, unchecked.rule, unchecked.text) } : d;
+      unchecked !== null && d.behavior !== "deny" ? { behavior: "ask", reason: unchecked.text, why: uncheckedRuleWhy(config.mode, unchecked.rule, unchecked.text) } : d;
     // A paid call past its threshold is the person's to approve: no envelope allow, allow rule or mode admits it.
     // recon and a read-only run fall through to refuse it as they refuse every change.
     if (req.alwaysAsk && config.mode !== "recon" && config.readOnlyRun !== true) return { behavior: "ask", reason: req.alwaysAsk, why: alwaysAskWhy(config.mode, req.alwaysAsk) };
@@ -244,10 +262,14 @@ export function defaultForMode(mode: PermissionMode, req: PermissionRequest, con
   switch (mode) {
     case "autopilot": {
       // Here as well as in createPolicy: a session raised to autopilot mid-turn reaches this through the host's live
-      // re-evaluation, never through the policy it started with.
-      const contained = req.toolName === "Bash" ? containmentDeny(String(req.input.command ?? "")) : null;
-      if (contained) return { behavior: "deny", reason: contained, source: "hard_deny" };
-      if (confinement === "confined") return { behavior: "allow" };
+      // re-evaluation, never through the policy it started with. Unconfined, a containment route is the person's.
+      const command = req.toolName === "Bash" ? String(req.input.command ?? "") : null;
+      if (confinement === "confined") {
+        const contained = command !== null ? containmentDeny(command) : null;
+        return contained ? { behavior: "deny", reason: contained, source: "hard_deny" } : { behavior: "allow" };
+      }
+      const route = command !== null ? containmentAsk(command) : null;
+      if (route) return { behavior: "ask", reason: route, why: containmentWhy("autopilot", route) };
       const asCruise = cruiseDefault(ungated, req);
       return asCruise.behavior === "ask" ? { behavior: "ask", why: modeWhy("autopilot") } : asCruise;
     }
@@ -295,16 +317,16 @@ export function judgeMayAnswer(req: PermissionRequest, ask: AskContext | undefin
 }
 
 /**
- * The judge's part in a mode (local-first 0.11): `admits` — its allow runs the call, its deny is a concern on the
- * person's card (cruise, BREAKAGES #69); `decides` — its allow runs the call and its deny is final, only its unsure
- * reaches a person (autopilot where nothing confines commands); `none` — manual (which means "ask me"), recon, and
- * autopilot inside a sandbox.
+ * The judge's part in a mode (local-first 0.11): `reviews` — its allow runs the call; its deny, like its unsure, goes
+ * to the person with its reason on the card wherever a person can answer (BREAKAGES #69; the founder, 15 Dec 2026: the
+ * agent runs as the person, so the person's answer is final), and refuses the call only where nobody can (a headless
+ * one-shot, a schedule). Cruise, and autopilot where nothing confines commands. `none` — manual (which means "ask
+ * me"), recon, and autopilot inside a sandbox (which asks nothing).
  */
-export type JudgeRole = "none" | "admits" | "decides";
+export type JudgeRole = "none" | "reviews";
 
 export function judgeRole(mode: string, confinement: Confinement): JudgeRole {
-  if (mode === "cruise") return "admits";
-  if (mode === "autopilot" && confinement === "unconfined") return "decides";
+  if (mode === "cruise" || (mode === "autopilot" && confinement === "unconfined")) return "reviews";
   return "none";
 }
 

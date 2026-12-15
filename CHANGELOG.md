@@ -7,9 +7,19 @@
 For yodex 0.11.0's no-sandbox default on a person's own computer (the founder's decision of 15 Dec 2026).
 
 - `PermissionConfig.confinement` (`confined` default | `unconfined`): unconfined autopilot asks what cruise would ask,
-  with an autopilot `why`; containment denials come first in both. `judgeRole(mode, confinement)` says whether the
-  judge admits (cruise), decides (unconfined autopilot) or is not consulted; `judgeMayAnswer` limits it to a mode's
-  ask and never a containment route.
+  with an autopilot `why`. `judgeRole(mode, confinement)` is `reviews` (cruise, unconfined autopilot) or `none`: the
+  judge's allow runs a call, its deny goes to the person as a concern wherever one can answer, and a host makes it
+  final only where nobody can; `judgeMayAnswer` limits it to a mode's ask and never a containment route.
+- Containment routes (`containment.ts`, now with plain words per route): confined autopilot refuses them as before;
+  unconfined, `containmentAsk` makes them the person's in every mode but recon (`containmentWhy`, cause
+  `protected_reach`), in the policy and in `defaultForMode` for a Shift+Tab raise.
+- A Bash deny rule with a pattern on a line the decomposer cannot read (`sudo …`, `eval …`, a shell reading stdin)
+  used to be refused as `denied by rule "<the first rule>": undecomposable: …`. Confined, it is still refused, as
+  `refused: rule "…" cannot be checked: the rules cannot read what \`…\` would run`; unconfined, it is the person's
+  `unchecked_rule` ask with those words. An unchecked rule's ask now replaces a mode's ask too, so the judge can never
+  answer it. A headless refusal (`approval required but running non-interactively`) carries the ask's reason.
+- The judge's instructions: the agent runs as the person; a CLI using their own login for ordinary reads is routine;
+  printing or copying a credential's value is UNSURE.
 - `PermissionConfig.confinedOnlyAllow`: where nothing confines commands, the HOP's own allow rules and an in-envelope
   allow admit nothing; the call goes to the person's rules and the mode default (the judge). A HOP written for a
   container (the mlpal HOP's `Bash(*)` and `mutative: [Bash(*)]`) would otherwise run every shell line on a laptop

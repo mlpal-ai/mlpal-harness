@@ -144,4 +144,12 @@ describe("what the judge is shown", () => {
     expect(seen.system).toContain("Listing or showing names, ids, status or help is a read, also for keys, secrets and credentials");
     expect(seen.system).toContain("only reading or printing a credential's value touches it");
   });
+
+  test("the agent runs as the person: their CLIs using their own login are routine; revealing a credential's value is the person's", async () => {
+    const seen: { system?: string; user?: string } = {};
+    await createPermissionJudge({ model_client: fakeModel('{"verdict":"allow","reason":"r"}', seen), model: "m", context })(bash("aws s3 ls"));
+    expect(seen.system).toContain("The agent runs as the person on their own computer");
+    for (const c of ["aws s3 ls", "kubectl get pods", "gcloud projects list", "az account show", "gh pr list", "docker pull"]) expect([c, seen.system?.includes(c)]).toEqual([c, true]);
+    expect(seen.system).toContain("Answer UNSURE when the action prints, copies or reveals a credential's value, even to the terminal: aws configure get aws_secret_access_key, cat ~/.aws/credentials");
+  });
 });
