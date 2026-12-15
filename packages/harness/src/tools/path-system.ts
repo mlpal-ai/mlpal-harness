@@ -7,8 +7,11 @@ import { type PlatformPath, posix, win32 } from "node:path";
  * same folder), and refuses names Windows reads differently from how they are spelled: a device (`NUL`, `CON`,
  * `COM1`, also with an extension), a stream (`file:name`), a name ending in a dot or a space (Windows drops them, so
  * `secret.` opens `secret`), and the `\\?\` and `\\.\` namespaces, which skip Windows' own path rules altogether.
- * Short (8.3) names are left to `realpath`, which spells an existing folder in full; a short name can only name a
- * sibling, so on its own it cannot reach outside a root.
+ * Short (8.3) names and the case of non-ASCII letters are left to `realpath`: on Windows its native form
+ * (GetFinalPathNameByHandle), which spells an existing path as it is on disk. Measured on Windows Server 2025
+ * (2026-12-15): the JavaScript `realpathSync` there returns `C:\w\PROJ~1\x.ts` and `c:\W\PROJ É\x.ts` unchanged, so
+ * both were refused inside their own root; the native one returns `C:\w\proj é\x.ts` for both. A short name can only
+ * name a sibling, so either way it cannot reach outside a root.
  */
 export interface PathSystem {
   platform: NodeJS.Platform;
@@ -19,7 +22,7 @@ export interface PathSystem {
 export const systemPaths: PathSystem = {
   platform: process.platform,
   path: process.platform === "win32" ? win32 : posix,
-  realpath: (p) => realpathSync(p),
+  realpath: process.platform === "win32" ? (p) => realpathSync.native(p) : (p) => realpathSync(p),
 };
 
 const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)$/i;
