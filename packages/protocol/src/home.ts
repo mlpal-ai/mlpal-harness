@@ -4,6 +4,7 @@ import type { HomePersonalise } from "./ui-state.js";
 import type { HomeBlockSize, HomeToolView, HopVocabulary } from "./home-authoring.js";
 import type { HopUiApps } from "./display/app.js";
 import type { CriterionInput } from "./criteria.js";
+import type { HomeBlockNeed, HomeSourceName } from "./home-needs.js";
 
 /**
  * The HOP-shaped home (WAVE-3-HOP-SHAPED-HOME §2–3, DISPLAY-PROTOCOL-v0 §11), first version: a HOP's author declares
@@ -52,7 +53,7 @@ export type HopUiDetail = (typeof HOP_UI_DETAILS)[number];
 export interface HopUiView {
   starters: string[];
   /** A block has `script` or (0.37.0, home-authoring.ts) `tool`, never both; `size` only when hop.yaml declares it. */
-  home?: { headline?: string; blocks: Array<{ id: string; title: string; script?: string; tool?: HomeToolView; refresh: string; kind?: HomeBlockKind; size?: HomeBlockSize }> };
+  home?: { headline?: string; blocks: Array<{ id: string; title: string; script?: string; tool?: HomeToolView; refresh: string; kind?: HomeBlockKind; size?: HomeBlockSize; /** 0.41.0 (home-needs.ts): as hop.yaml declares them, `binary:<name>` / `mcp:<name>`; absent when none. */ needs?: string[]; /** 0.41.0: the platform read the block's script is handed; absent when none. */ source?: HomeSourceName }> };
   /** Absent when hop.yaml does not set it. */
   detail?: HopUiDetail;
   /** W3-C (ui-state.ts): what a person may change on the home; absent when hop.yaml does not set it. */
@@ -123,6 +124,11 @@ export interface HomeBlock {
   /** 0.39.0: with `error: "trust_lost"` on a person's live block, the sha256 of its script as it is on disk now, for
    *  `trust_live` (live-blocks.ts). */
   trust_digest?: string;
+  /** 0.41.0 (home-needs.ts, capability `home_needs`): the newest refresh did not run the block because something it
+   *  needs is not here, one entry per unmet need (at most HOME_NEEDS_LIMITS.perBlock). Not an error: `error` is
+   *  absent. `display` is the last good block (`stale`), or, when there is none, the first need's sentence as the text
+   *  fallback (what an older client draws). Absent once the needs are met. */
+  needs?: HomeBlockNeed[];
 }
 
 /**
@@ -152,4 +158,7 @@ export interface HomeView extends HomeTrustOffer {
   /** 0.39.0 (live-blocks.ts, capability `home_live`): the refreshes of the person's live kept blocks, `id` the kept id,
    *  read as `blocks` are; absent when the person keeps none live. They run whether or not the HOP's own scripts do. */
   live?: HomeBlock[];
+  /** 0.41.0 (home-needs.ts): with `trustable`, the platform data the HOP's home reads with the person's sign-in, by
+   *  name (HOME_SOURCES says each in words), so the offer says it before the person trusts; absent when it reads none. */
+  sources?: HomeSourceName[];
 }

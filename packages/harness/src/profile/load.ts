@@ -1004,9 +1004,16 @@ export function composeProfile(
   if (unknownKube.length) throw new Error(`profile "${composed.name}" requires.kube names ${unknownKube.map((k) => `"${k.credential}"`).join(", ")}, which no kube credential declares`);
   // 0.37.0: a tool block calls a server the HOP requires (or runs itself), so preflight and the person see the need
   const servers = new Set([...(composed.requires?.mcp ?? []).map((m) => m.name), ...(composed.processes?.mcp_stdio ?? []).map((m) => m.name)]);
+  // 0.41.0: a block's needs are entries of the HOP's own requires, so preflight and the home check the same thing
+  const binaries = new Set((composed.requires?.binaries ?? []).map((b) => b.name));
   composed.ui?.home?.blocks.forEach((b, i) => {
     if (b.tool && !servers.has(b.tool.server))
       throw new Error(`profile "${composed.name}" ui.home.blocks[${i}].tool.server names "${b.tool.server}", which requires.mcp does not list: add { name: ${b.tool.server} } to requires.mcp`);
+    b.needs?.forEach((need, j) => {
+      const [kind, name] = need.split(":") as ["binary" | "mcp", string];
+      if (kind === "binary" ? !binaries.has(name) : !servers.has(name))
+        throw new Error(`profile "${composed.name}" ui.home.blocks[${i}].needs[${j}] is ${need}, which requires.${kind === "binary" ? "binaries" : "mcp"} does not list: declare it there (with its detect and setup) first`);
+    });
   });
   // Rule 6: a HOP's own pins must fit its own policy (the publisher refuses the same with a 422).
   const outside = pinsOutsidePolicy(composed);

@@ -1,6 +1,6 @@
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { BLOCK_ID, CONTROL, CRITERIA_LIMITS, parseRunCriteria, type CriterionInput, type HopCriteriaTask, HOME_BLOCK_KINDS, HOME_BLOCK_SIZES, HOME_LIMITS, APP_LIMITS, CSP_ORIGIN, HOP_UI_APPS, HOP_UI_DETAILS, PERSONALISE_ALLOW, VOCABULARY_LIMITS, type HomeBlockKind, type HomeBlockSize, type HomePersonalise, type HopUiApps, type HopUiDetail, type HopUiView, type HopVocabulary } from "@mlpal/harness-protocol";
+import { BLOCK_ID, CONTROL, CRITERIA_LIMITS, parseRunCriteria, type CriterionInput, type HopCriteriaTask, HOME_BLOCK_KINDS, HOME_BLOCK_SIZES, HOME_LIMITS, HOME_NEED_REF, HOME_NEEDS_LIMITS, HOME_SOURCE_NAMES, type HomeSourceName, APP_LIMITS, CSP_ORIGIN, HOP_UI_APPS, HOP_UI_DETAILS, PERSONALISE_ALLOW, VOCABULARY_LIMITS, type HomeBlockKind, type HomeBlockSize, type HomePersonalise, type HopUiApps, type HopUiDetail, type HopUiView, type HopVocabulary } from "@mlpal/harness-protocol";
 import { z } from "zod";
 
 /**
@@ -24,6 +24,12 @@ import { z } from "zod";
  *         - { id: open, title: Open incidents, script: ui/open.py, kind: kpis, refresh: 15m }
  *         - { id: queue, title: Waiting on you, tool: { server: tickets, name: home_queue, args: { limit: 10 } }, kind: grid, size: full }
  *     personalise: { allow: [keep, hide, order], lock: [open] }
+ *
+ * 0.41.0 (protocol home-needs.ts) adds what a block needs to run (`needs`: entries of the HOP's own `requires`,
+ * `binary:<name>` or `mcp:<name>`) and one platform read the engine hands its script on stdin (`source`):
+ *
+ *         - { id: hops, title: Your HOPs, script: ui/home/hops.py, kind: kpis, needs: [binary:mlpal] }
+ *         - { id: spend, title: Gateway spend, script: ui/home/spend.py, kind: chart, source: usage }
  *
  * `yodex hop lint` checks it at load; `yodex hop lint --home` runs each script and calls each tool once.
  */
@@ -71,6 +77,15 @@ const blockSchema = z
     /** The kind the script prints, declared so the home can be laid out before it runs. */
     kind: z.enum(HOME_BLOCK_KINDS, { errorMap: () => ({ message: `kind is one of ${HOME_BLOCK_KINDS.join(", ")}` }) }).optional(),
     size: z.enum(HOME_BLOCK_SIZES, { errorMap: () => ({ message: `size is ${HOME_BLOCK_SIZES.join(" or ")}: half shares a row with the next half block, full takes the row` }) }).optional(),
+    /** 0.41.0: entries of the HOP's `requires` the block depends on (load.ts checks each names one). */
+    needs: z
+      .array(z.string().regex(HOME_NEED_REF, "a need is binary:<name> or mcp:<name>, an entry of the HOP's requires.binaries or requires.mcp"))
+      .min(1, "needs lists at least one entry; leave it out when the block needs nothing")
+      .max(HOME_NEEDS_LIMITS.perBlock, `a block lists at most ${HOME_NEEDS_LIMITS.perBlock} needs`)
+      .refine((l) => new Set(l).size === l.length, "a need is listed twice")
+      .optional(),
+    /** 0.41.0: one platform read the engine makes and hands the script on stdin. */
+    source: z.enum(HOME_SOURCE_NAMES as [HomeSourceName, ...HomeSourceName[]], { errorMap: () => ({ message: `source is one of the engine's platform reads: ${HOME_SOURCE_NAMES.join(", ")}` }) }).optional(),
     refresh: z
       .string()
       .refine((s) => {
@@ -83,6 +98,7 @@ const blockSchema = z
   .superRefine((b, ctx) => {
     if (b.script === undefined && b.tool === undefined) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `home block ${b.id} has neither script nor tool: give it one` });
     if (b.script !== undefined && b.tool !== undefined) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `home block ${b.id} has both script and tool: give it one` });
+    if (b.source !== undefined && b.tool !== undefined) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `home block ${b.id} has a source and a tool: a source is handed to a script` });
   });
 
 /** A noun in both forms, each a word or a short phrase on one line. */
@@ -217,6 +233,10 @@ export interface HopUiBlock {
   refreshMs: number;
   kind?: HomeBlockKind;
   size?: HomeBlockSize;
+  /** 0.41.0: as declared, `binary:<name>` / `mcp:<name>`. */
+  needs?: string[];
+  /** 0.41.0: the platform read handed to its script. */
+  source?: HomeSourceName;
 }
 
 /** What feeds a block, for an author's message: its script's path, or `mcp <server>.<tool>`. */
@@ -279,7 +299,7 @@ export function resolveUi(value: string | UiSection, dir: string, confine: (abs:
     section = r.data;
   } else section = value;
   const blocks = section.home?.blocks.map((b, i): HopUiBlock => {
-    const common = { id: b.id, title: b.title, refresh: b.refresh, refreshMs: refreshMinutes(b.refresh)! * 60_000, ...(b.kind ? { kind: b.kind } : {}), ...(b.size ? { size: b.size } : {}) };
+    const common = { id: b.id, title: b.title, refresh: b.refresh, refreshMs: refreshMinutes(b.refresh)! * 60_000, ...(b.kind ? { kind: b.kind } : {}), ...(b.size ? { size: b.size } : {}), ...(b.needs ? { needs: [...b.needs] } : {}), ...(b.source ? { source: b.source } : {}) };
     if (b.tool) return { ...common, tool: { server: b.tool.server, name: b.tool.name, ...(b.tool.args ? { args: b.tool.args } : {}) } };
     const script = b.script!;
     const field = `ui.home.blocks[${i}].script`;
@@ -330,7 +350,7 @@ export function describeUi(ui: HopUi): HopUiView {
       ? {
           home: {
             ...(ui.home.headline !== undefined ? { headline: ui.home.headline } : {}),
-            blocks: ui.home.blocks.map((b) => ({ id: b.id, title: b.title, ...(b.tool ? { tool: { server: b.tool.server, tool: b.tool.name } } : { script: b.script! }), refresh: b.refresh, ...(b.kind ? { kind: b.kind } : {}), ...(b.size ? { size: b.size } : {}) })),
+            blocks: ui.home.blocks.map((b) => ({ id: b.id, title: b.title, ...(b.tool ? { tool: { server: b.tool.server, tool: b.tool.name } } : { script: b.script! }), refresh: b.refresh, ...(b.kind ? { kind: b.kind } : {}), ...(b.size ? { size: b.size } : {}), ...(b.needs ? { needs: [...b.needs] } : {}), ...(b.source ? { source: b.source } : {}) })),
           },
         }
       : {}),
