@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import type {
@@ -8,6 +8,7 @@ import type {
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { host } from "../host";
 import { registerSecret } from "../obs/redact";
+import { writePrivateFile } from "../store/private-file";
 
 /**
  * OAuth 2.0 for hosted MCP servers. Tokens (and any dynamically-registered client info) are
@@ -55,11 +56,11 @@ export class StoredOAuthProvider implements OAuthClientProvider {
   }
 
   private write(): void {
-    // 0700 / 0600 whatever the umask, and for a file that existed with wider modes (one restored by the image).
+    // 0700 / 0600 whatever the umask, and for a file that existed with wider modes (one restored by the image); on
+    // Windows the file's access list instead (writePrivateFile).
     if (!existsSync(dirname(this.file))) mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
     chmodSync(dirname(this.file), 0o700);
-    writeFileSync(this.file, JSON.stringify(this.cache, null, 2), { mode: 0o600 });
-    chmodSync(this.file, 0o600);
+    writePrivateFile(this.file, JSON.stringify(this.cache, null, 2));
   }
 
   get redirectUrl(): string | undefined {

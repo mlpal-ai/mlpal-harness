@@ -3,6 +3,8 @@ import { type ExecPolicy, killProcessGroup, leaseFor } from "../tools/types";
 import { type ModelClient, type ModelResult, SIDE_CALL_EFFORT } from "../gateway/client";
 import { type Logger, silentLogger } from "../obs/logger";
 import { type Metrics, noopMetrics } from "../obs/metrics";
+import { treeSpawnOptions } from "../tools/process-tree";
+import { commandShell, shellArgv } from "../tools/shell";
 import { isDir } from "../tools/shell-cwd";
 import type { Hook, HookContext, HookEvent, HookInput, HookResult, HookWhen, NoVerdictReason } from "./types";
 
@@ -108,7 +110,7 @@ export type CommandRunner = (command: string, o: { stdin: string; timeoutMs: num
 export interface CommandHookOptions {
   timeoutMs?: number;
   logger?: Logger;
-  /** Absent = `/bin/bash -c` here, in the context's cwd. */
+  /** Absent = `bash -c` here, in the context's cwd. */
   runner?: CommandRunner;
   /** Ruling R21: the run's sandbox, for a command run here (no `runner`): it goes through the wrap with the scrubbed
    *  environment, as the agent's own commands do. Absent = a plain spawn with the engine's environment. */
@@ -158,11 +160,16 @@ export class CommandHook implements Hook {
       this.logger.warn("command hook not run: its working folder no longer exists", { hook: this.id, cwd: ctx.cwd });
       return Promise.resolve({});
     }
+    const shell = commandShell();
+    if (!shell.ok) {
+      this.logger.warn("command hook not run: no shell", { hook: this.id, error: shell.error });
+      return Promise.resolve({});
+    }
     return new Promise((resolve) => {
-      const argv = this.exec ? this.exec.wrap(["/bin/bash", "-c", this.command]) : ["/bin/bash", "-c", this.command];
+      const argv = this.exec ? this.exec.wrap(shellArgv(this.command)) : shellArgv(this.command);
       const lease = this.exec ? leaseFor(this.exec, this.command) : undefined;
       const ownGroup = this.exec?.ownGroup === true;
-      const child = spawn(argv[0]!, argv.slice(1), { cwd: ctx.cwd, ...(ownGroup ? { detached: true } : {}), ...(lease ? { env: lease.env } : {}) });
+      const child = spawn(argv[0]!, argv.slice(1), { cwd: ctx.cwd, ...treeSpawnOptions(ownGroup ? "ownGroup" : "plain"), ...(lease ? { env: lease.env } : {}) });
       child.once("exit", () => killProcessGroup(ownGroup ? child.pid : undefined));
       let stdout = "";
       let stderr = "";

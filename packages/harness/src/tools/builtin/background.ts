@@ -5,6 +5,8 @@ import { join } from "node:path";
 import type { EventInbox } from "../../events/inbox";
 import { commandLabel } from "../../events/inbox";
 import { hostEnvName } from "../../host";
+import { killTree, treeSpawnOptions } from "../process-tree";
+import { shellArgv } from "../shell";
 import { type ExecPolicy, leaseFor, revertedNotice } from "../types";
 
 /**
@@ -178,14 +180,10 @@ export class BackgroundTasks {
       // The command rides in an env var (eval "$YODEX_MONITOR_CMD") to dodge quoting entirely.
       const timeoutS = Math.max(1, Math.round((opts?.timeoutMs ?? 600_000) / 1000));
       const fd = openSync(outFile!, "a");
-      const argv = wrapArgv(opts?.exec, [
-        "/bin/bash",
-        "-c",
-        `( sleep ${timeoutS} && kill -TERM -$$ ) 2>/dev/null & eval "$${hostEnvName("MONITOR_CMD")}"`,
-      ]);
+      const argv = wrapArgv(opts?.exec, shellArgv(`( sleep ${timeoutS} && kill -TERM -$$ ) 2>/dev/null & eval "$${hostEnvName("MONITOR_CMD")}"`));
       child = spawn(argv[0]!, argv.slice(1), {
         cwd,
-        detached: true,
+        ...treeSpawnOptions("outlives"),
         stdio: ["ignore", fd, fd],
         // no lease: a durable monitor outlives this process, so nothing granted to one command could be taken back
         env: { ...(opts?.exec ? opts.exec.env() : process.env), [hostEnvName("MONITOR_CMD")]: command },
@@ -202,9 +200,9 @@ export class BackgroundTasks {
       // it. Without this, kill signaled only the bash child; the grandchild kept running and
       // held its port (next run: EADDRINUSE). stdio stays piped for BashOutput; we do NOT
       // unref (this task is tracked, unlike a durable monitor).
-      const argv = wrapArgv(opts?.exec, ["/bin/bash", "-c", command]);
+      const argv = wrapArgv(opts?.exec, shellArgv(command));
       const lease = opts?.exec ? leaseFor(opts.exec, command) : undefined;
-      child = spawn(argv[0]!, argv.slice(1), { cwd, detached: true, ...(lease ? { env: lease.env } : {}) });
+      child = spawn(argv[0]!, argv.slice(1), { cwd, ...treeSpawnOptions("ownGroup"), ...(lease ? { env: lease.env } : {}) });
       if (lease) {
         child.once("exit", () => void (reverted = lease.release() ?? []));
         child.once("error", () => void lease.release());
@@ -568,9 +566,9 @@ export class BackgroundTasks {
     if (task.outFile && task.pid !== undefined) {
       // Durable monitor: it's a detached process GROUP — kill the group so its children die too.
       const pid = task.pid;
-      signalGroup(pid, "SIGTERM");
+      killTree(pid, "SIGTERM");
       setTimeout(() => {
-        if (task.exitCode === null) signalGroup(pid, "SIGKILL");
+        if (task.exitCode === null) killTree(pid, "SIGKILL");
       }, 2000).unref?.();
       return true;
     }
@@ -578,9 +576,9 @@ export class BackgroundTasks {
     // die too, falling back to the direct child if the group is already gone.
     const gpid = task.child?.pid;
     if (gpid !== undefined) {
-      signalGroup(gpid, "SIGTERM");
+      killTree(gpid, "SIGTERM");
       setTimeout(() => {
-        if (task.exitCode === null) signalGroup(gpid, "SIGKILL");
+        if (task.exitCode === null) killTree(gpid, "SIGKILL");
       }, 2000).unref?.();
     } else {
       task.child?.kill("SIGTERM");
@@ -594,7 +592,7 @@ export class BackgroundTasks {
       // Durable monitors outlive us BY DESIGN: they re-attach on the next resume, and their
       // in-shell timeout guard bounds their life even if no yodex ever comes back.
       if (t.outFile) continue;
-      if (t.child?.pid !== undefined) signalGroup(t.child.pid, "SIGKILL");
+      if (t.child?.pid !== undefined) killTree(t.child.pid, "SIGKILL");
       else t.child?.kill("SIGKILL");
     }
   }
@@ -610,18 +608,6 @@ function isAlive(pid: number): boolean {
   }
 }
 
-/** Signal a detached task's process group; falls back to the single pid if the group is gone. */
-function signalGroup(pid: number, sig: NodeJS.Signals): void {
-  try {
-    process.kill(-pid, sig);
-  } catch {
-    try {
-      process.kill(pid, sig);
-    } catch {
-      /* already dead */
-    }
-  }
-}
 
 export const backgroundTasks = new BackgroundTasks();
 

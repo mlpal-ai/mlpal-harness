@@ -156,6 +156,14 @@ export function sandboxRecord(local: Pick<Sandbox, "platform" | "unavailable" | 
   return { platform: "none", filesystem: null, network: null, required, reason: local ? (local.unavailable ?? "cannot_confine") : "off" };
 }
 
+/** Whether the engine has an OS sandbox for commands run on `platform`: seatbelt on macOS, bubblewrap on Linux. None
+ *  on Windows yet, so there nothing but the permission mode stands between a command and the person's files. */
+export function localSandboxSupported(platform: NodeJS.Platform = process.platform): boolean {
+  return platform === "darwin" || platform === "linux";
+}
+
+const platformName = (platform: NodeJS.Platform): string => (platform === "win32" ? "Windows" : platform);
+
 export function createSandbox(spec: SandboxSpec, opts: CreateSandboxOptions = {}): Sandbox {
   const platform = opts.platform ?? process.platform;
   const scrub = scrubEnv(opts.baseEnv ?? process.env, spec.env.keep);
@@ -239,6 +247,9 @@ export function createSandbox(spec: SandboxSpec, opts: CreateSandboxOptions = {}
   };
 
   const describe = () => {
+    const envs = scrub.scrubbed.length ? `${scrub.scrubbed.length} secret env vars scrubbed` : "no secret env vars";
+    // Nothing here confines: the filesystem, network and credential lines below would describe rules no one enforces.
+    if (unavailable === "unsupported") return `sandbox: none on ${platformName(platform)}: commands run unconfined, with your full user rights; ${envs}`;
     const fs = spec.filesystem.mode === "readOnly" ? "read-only filesystem" : "writes inside the workspace";
     const net =
       spec.network.mode === "none"
@@ -253,7 +264,6 @@ export function createSandbox(spec: SandboxSpec, opts: CreateSandboxOptions = {}
     const paths = spec.filesystem.protected.length + spec.filesystem.gitDirs.length;
     const kept = confined && paths ? `, ${paths} harness and git paths read-only${confined === "bwrap" ? " (one a command creates is removed when it ends)" : ""}` : "";
     const creds = `${spec.filesystem.unreadable.length} credential paths unreadable`;
-    const envs = scrub.scrubbed.length ? `${scrub.scrubbed.length} secret env vars scrubbed` : "no secret env vars";
     const how = confined ? confined : `NOT confined: ${reason}`;
     return `sandbox: ${how}; ${fs}${kept}, ${net}${denied}, ${creds}, ${envs}`;
   };
