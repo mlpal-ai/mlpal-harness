@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 import { z } from "zod";
 import { backgroundTasks } from "./background";
 import { backgroundAgents } from "../../subagent/background";
+import { treeSpawnOptions } from "../process-tree";
+import { commandShell, shellArgv } from "../shell";
 import { shellCwd } from "../shell-cwd";
 import { contextRoots, defineTool, err, killProcessGroup, leaseFor, ok, revertedNotice, type ToolContext } from "../types";
 
@@ -48,12 +50,13 @@ function run(
     const started = Date.now();
     // The sandbox (ctx.exec) confines the child and scrubs its environment; without one the
     // command runs as the agent does.
-    const argv = ctx.exec ? ctx.exec.wrap(["/bin/bash", "-c", SHELL_PRELUDE + command]) : ["/bin/bash", "-c", SHELL_PRELUDE + command];
+    const shell = shellArgv(SHELL_PRELUDE + command);
+    const argv = ctx.exec ? ctx.exec.wrap(shell) : shell;
     const lease = ctx.exec ? leaseFor(ctx.exec, command) : undefined;
     const where = shellCwd(ctx.cwd, contextRoots(ctx));
     // R22i: under a sandbox that asks for it, the command is its own process group, killed when it returns
     const ownGroup = ctx.exec?.ownGroup === true;
-    const child = spawn(argv[0]!, argv.slice(1), { cwd: where.cwd, ...(ownGroup ? { detached: true } : {}), ...(lease ? { env: lease.env } : {}) });
+    const child = spawn(argv[0]!, argv.slice(1), { cwd: where.cwd, ...treeSpawnOptions(ownGroup ? "ownGroup" : "plain"), ...(lease ? { env: lease.env } : {}) });
     const killGroup = () => killProcessGroup(ownGroup ? child.pid : undefined);
     // Held until the process itself exits (adopted or not); a grandchild left running loses what was granted.
     let reverted: string[] = [];
@@ -170,6 +173,8 @@ export const bashTool = defineTool({
       .describe("start the command as a background task and return its id immediately"),
   }),
   async call(input, ctx) {
+    const shell = commandShell();
+    if (!shell.ok) return err(shell.error);
     if (input.run_in_background) {
       const where = shellCwd(ctx.cwd, contextRoots(ctx));
       const task = backgroundTasks.start(input.command, where.cwd, ctx.sessionId, { exec: ctx.exec });
@@ -240,6 +245,8 @@ export const monitorTool = defineTool({
       .describe(`kill the monitor after this many seconds (default ${MONITOR_DEFAULT_TIMEOUT_S})`),
   }),
   async call(input, ctx) {
+    const shell = commandShell();
+    if (!shell.ok) return err(shell.error);
     const live = backgroundTasks.liveMonitorCount(ctx.sessionId);
     if (live >= maxMonitors) {
       return err(

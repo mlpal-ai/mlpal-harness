@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { treeSpawnOptions } from "../tools/process-tree";
+import { commandShell, shellArgv } from "../tools/shell";
 import { isDir } from "../tools/shell-cwd";
 import { FunctionHook } from "../hooks/engine";
 import type { Hook } from "../hooks/types";
@@ -14,7 +16,7 @@ export interface CommandVerifierOptions {
   name?: string;
   timeoutMs?: number;
   /** Ruling R21: the run's sandbox. The command (tests, a build: code the agent wrote) runs through its wrap with
-   *  its scrubbed environment. Absent = a plain `/bin/bash -c` with the engine's environment. */
+   *  its scrubbed environment. Absent = a plain `bash -c` with the engine's environment. */
   exec?: ExecPolicy;
 }
 
@@ -26,11 +28,13 @@ function runShell(
 ): Promise<{ code: number; output: string }> {
   // Never in another folder: a verifier proves the session's folder, not its parent.
   if (!isDir(cwd)) return Promise.resolve({ code: 127, output: `the working folder ${cwd} no longer exists` });
+  const shell = commandShell();
+  if (!shell.ok) return Promise.resolve({ code: 127, output: shell.error });
   return new Promise((resolve) => {
-    const argv = exec ? exec.wrap(["/bin/bash", "-c", command]) : ["/bin/bash", "-c", command];
+    const argv = exec ? exec.wrap(shellArgv(command)) : shellArgv(command);
     const lease = exec ? leaseFor(exec, command) : undefined;
     const ownGroup = exec?.ownGroup === true;
-    const child = spawn(argv[0]!, argv.slice(1), { cwd, ...(ownGroup ? { detached: true } : {}), ...(lease ? { env: lease.env } : {}) });
+    const child = spawn(argv[0]!, argv.slice(1), { cwd, ...treeSpawnOptions(ownGroup ? "ownGroup" : "plain"), ...(lease ? { env: lease.env } : {}) });
     child.once("exit", () => killProcessGroup(ownGroup ? child.pid : undefined));
     let output = "";
     let killed = false;

@@ -3,13 +3,15 @@ import { HOME_LIMITS, SYSTEM, type HomeRefreshError } from "@mlpal/harness-proto
 import { createPolicy } from "../permission/engine";
 import { type HomeToolCall, scriptCommand } from "../profile/ui";
 import { type PinOptions, pinnedCommand, scrubForIsolation } from "./home-isolate";
+import { treeSpawnOptions } from "../tools/process-tree";
+import { shellArgv } from "../tools/shell";
 import { type ExecPolicy, killProcessGroup, leaseFor } from "../tools/types";
 
 /**
  * W3-1: running one home script (WAVE-3-HOP-SHAPED-HOME §2, "Scripts are author code, like hooks"). A script is the
  * HOP author's code running in the person's workspace, so it takes the path every command of a session takes: the
  * session's ExecPolicy (the OS sandbox's wrap, when one confines, and the environment a command gets, through a lease),
- * `/bin/bash -c` as Bash, hooks and verifiers spawn, always in its own process group (so a kill reaches what it left
+ * `bash -c` as Bash, hooks and verifiers spawn, always in its own process group (so a kill reaches what it left
  * in the background, under any sandbox). Before it starts,
  * the HOP's deny rules and the engine's hard denials judge its command line exactly as they judge a Bash call; there is
  * no one to ask, so anything short of an allow-or-run is a refusal (`denied`).
@@ -91,7 +93,6 @@ function spawnScript(command: string, exec: ExecPolicy, cwd: string, timeoutMs: 
   return new Promise((resolve) => {
     const leased = leaseFor(exec, command);
     const lease = pinned ? { ...leased, env: scrubForIsolation(leased.env) } : leased;
-    const argv = exec.wrap(["/bin/bash", "-c", command]);
     let settled = false;
     let killedFor: "timeout" | "output_too_large" | "cancelled" | undefined;
     const out: Buffer[] = [];
@@ -108,7 +109,8 @@ function spawnScript(command: string, exec: ExecPolicy, cwd: string, timeoutMs: 
     };
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(argv[0]!, argv.slice(1), { cwd, env: lease.env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+      const argv = exec.wrap(shellArgv(command));
+      child = spawn(argv[0]!, argv.slice(1), { cwd, env: lease.env, stdio: ["ignore", "pipe", "pipe"], ...treeSpawnOptions("ownGroup") });
     } catch (e) {
       void lease.release();
       return resolve({ ok: false, error: "not_started", detail: (e as Error).message, ms: Date.now() - started, stderrBytes: 0, stderrTail: "" });

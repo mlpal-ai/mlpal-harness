@@ -89,16 +89,7 @@ export interface ExecLease {
   release(): string[] | void;
 }
 
-/** Kill a command's own process group (R22i: what it left in the background must not outlive it). No-op without a
- *  pid, or when the group is already gone. */
-export function killProcessGroup(pid: number | undefined): void {
-  if (pid === undefined) return;
-  try {
-    process.kill(-pid, "SIGKILL");
-  } catch {
-    // already gone
-  }
-}
+export { killProcessGroup } from "./process-tree";
 
 /** What a tool appends to a command's output when the sandbox took back what it left behind (R22d: a protected path
  *  it created; R22g: an index entry naming a path inside `.git`). */
