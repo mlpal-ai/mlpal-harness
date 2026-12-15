@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readlinkSync, readSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readlinkSync, readSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { DISPLAY_LIMITS, imageInfo, sniffMedia, type DisplayErrorCode, type MediaFacts, type MediaFactsMap, type MediaProbeFault, type MediaProbeResult } from "@mlpal/harness-protocol";
 import { foldName } from "../permission/names";
@@ -18,7 +18,8 @@ import { contextRoots, resolveInRoots, resolvePath, type ToolContext } from "../
  *    regular file by fstat (MEDIA_NOT_FOUND, MEDIA_NOT_REGULAR);
  * 5. what the descriptor is, not what the path names now (review R3): no link anywhere on the path, so the lexical
  *    jail and hidden checks are exact. The kernel says so: macOS opens with O_NOFOLLOW_ANY; Linux reads the
- *    descriptor's own path from /proc/self/fd. Anywhere else nothing is admitted;
+ *    descriptor's own path from /proc/self/fd; Windows, after the open, resolves the path (no link or junction on it)
+ *    and matches the descriptor's file id to the file it names. Anywhere else nothing is admitted;
  * 6. its size from fstat, before any read (MEDIA_TOO_LARGE at the caller's cap);
  * 7. the type from the first bytes' magic number, and an image's sides from its header (no decode);
  * 8. sha256 over the same descriptor, and the size and mtime again (MEDIA_CHANGED). With `keep`, the bytes hashed
@@ -92,10 +93,14 @@ function inspect(req: MediaRequest, ctx: ToolContext, keep: boolean): MediaRead 
   return fault("MEDIA_NOT_FOUND", `no file at ${at(ctx.cwd)} (from the session's folder ${posix(relative(workspace, ctx.cwd)) || "."}) or at ${at(workspace)} (from the workspace root)`, "check the path: list the folder, or give the path the person's attachment note names");
 }
 
+/** On Windows `C:\x` and `C:/x` are absolute paths, not a one-letter URL scheme (measured 2026-12-15: Show refused
+ *  every absolute path there as URL_NOT_ALLOWED). The roots still decide whether it is inside the workspace. */
+const WINDOWS_DRIVE_PATH = /^[A-Za-z]:[\\/]/;
+
 function inspectAt(req: MediaRequest, ctx: ToolContext, keep: boolean): MediaRead {
   const p = req.path;
   if (p.length === 0 || p.length > DISPLAY_LIMITS.media.pathChars || p.includes("\0")) return fault("PATH_NOT_ALLOWED", "a media path is 1 to 4,096 characters with no NUL");
-  if (/^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/\/|\\\\)/.test(p)) return fault("URL_NOT_ALLOWED", "a media source is a workspace path, never a URL");
+  if (/^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/\/|\\\\)/.test(p) && !(process.platform === "win32" && WINDOWS_DRIVE_PATH.test(p))) return fault("URL_NOT_ALLOWED", "a media source is a workspace path, never a URL");
   const resolved = resolveInRoots(ctx, p);
   if ("error" in resolved) return fault("PATH_OUTSIDE_WORKSPACE", `${p} is outside the workspace`, "save the file in the workspace (media/ for what you make) and give its path");
   const workspace = contextRoots(ctx)[0]!;
@@ -160,14 +165,29 @@ const NOFOLLOW_ANY = process.platform === "darwin" ? 0x20000000 : 0;
  * Review R3: whether the descriptor is the file at `expected`, a path with no link on it. O_NOFOLLOW guards only the
  * last component, and any check by path after the open walks the path again (a directory swapped for a link in
  * between passes it), so the answer comes from the kernel: on macOS the open itself refused every link; on Linux
- * /proc/self/fd names what was opened. Anywhere else nothing can say, so nothing is admitted. Every read after this
- * is from the descriptor, so a later swap changes nothing.
+ * /proc/self/fd names what was opened. On Windows (no O_NOFOLLOW there, measured 2026-12-15: every Show was refused
+ * as MEDIA_CHANGED before this branch), both of these hold after the open or nothing is admitted: GetFinalPathNameByHandle
+ * resolves `expected` to itself, so no link or junction is on it now; and the descriptor is the file it names (volume
+ * serial and file id). A link on the path at the open and gone by the check leaves the descriptor on another file, so
+ * the ids differ. Anywhere else nothing can say, so nothing is admitted. Every read after this is from the descriptor,
+ * so a later swap changes nothing.
  */
 function isWhatWasOpened(fd: number, expected: string): boolean {
   if (NOFOLLOW_ANY) return true;
   if (process.platform === "linux") {
     try {
       return readlinkSync(`/proc/self/fd/${fd}`) === expected;
+    } catch {
+      return false;
+    }
+  }
+  if (process.platform === "win32") {
+    try {
+      // NTFS names are case-insensitive, and `expected` keeps the case it was typed in; a short (8.3) name fails here.
+      if (realpathSync.native(expected).toLowerCase() !== expected.toLowerCase()) return false;
+      const held = fstatSync(fd, { bigint: true });
+      const named = lstatSync(expected, { bigint: true });
+      return held.dev === named.dev && held.ino === named.ino;
     } catch {
       return false;
     }

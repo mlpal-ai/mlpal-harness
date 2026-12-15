@@ -54,6 +54,18 @@ describe("an image block", () => {
     }
   });
 
+  test("a drive path (C:\\x, C:/x) is a source only when the engine's probe took it for a path, which only Windows does", () => {
+    const fault = (code: "URL_NOT_ALLOWED" | "PATH_OUTSIDE_WORKSPACE"): MediaProbeResult => ({ code, message: "m" });
+    for (const p of ["C:\\w\\media\\a.png", "C:/w/media/a.png"]) {
+      expect(faults(check(image({ spec: { path: p, alt: "a" } }), facts([p, { ...PNG, path: "media/a.png" }])))).toEqual([]);
+      expect(faults(check(image({ spec: { path: p, alt: "a" } }), facts([p, fault("PATH_OUTSIDE_WORKSPACE")])))).toEqual(["PATH_OUTSIDE_WORKSPACE spec.path"]);
+      expect(faults(check(image({ spec: { path: p, alt: "a" } }), facts([p, fault("URL_NOT_ALLOWED")])))).toEqual(["URL_NOT_ALLOWED spec.path"]);
+      expect(faults(check(image({ spec: { path: p, alt: "a" } }), facts()))).toEqual(["URL_NOT_ALLOWED spec.path"]);
+    }
+    // Any other scheme stays a URL whatever the facts say.
+    expect(faults(check(image({ spec: { path: "https://x.test/a.png", alt: "a" } }), facts(["https://x.test/a.png", PNG])))).toEqual(["URL_NOT_ALLOWED spec.path"]);
+  });
+
   test("the probe's fault, a type no image kind takes, the size and the sides are each refused at the path", () => {
     const at = (r: MediaProbeResult) => faults(check(image(), facts([PNG.path, r])));
     expect(at({ code: "PATH_OUTSIDE_WORKSPACE", message: "outside" })).toEqual(["PATH_OUTSIDE_WORKSPACE spec.path"]);

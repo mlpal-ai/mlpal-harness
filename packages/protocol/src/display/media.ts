@@ -213,6 +213,18 @@ export function mediaPaths(kind: MediaKind, spec: unknown): string[] {
 
 /** A path the model wrote that is not a workspace path at all: a URL, a scheme, a network path. */
 const NOT_A_PATH = /^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/\/|\\\\)/;
+const DRIVE_PATH = /^[A-Za-z]:[\\/]/;
+
+/** Whether `p` is a URL, a protocol-relative or a UNC name, never a workspace path. `C:\x` and `C:/x` are paths when
+ *  the engine's probe, which knows its platform, took them for one (on Windows; anywhere else it answers
+ *  URL_NOT_ALLOWED for them, and so does this). Measured 2026-12-15: before this every absolute path on Windows was
+ *  refused as a URL. */
+function notAPath(p: string, facts: MediaFactsMap): boolean {
+  if (!NOT_A_PATH.test(p)) return false;
+  if (!DRIVE_PATH.test(p)) return true;
+  const f = facts.get(p);
+  return f === undefined || ("code" in f && f.code === "URL_NOT_ALLOWED");
+}
 
 export interface MediaCheckOptions {
   /** What the engine found at each path; a path missing here is MEDIA_NOT_FOUND. */
@@ -259,7 +271,7 @@ export function checkMediaSpec(kind: MediaKind, spec: unknown, path: Path, opts:
 function checkImage(p: string, alt: string, at: Array<string | number>, opts: MediaCheckOptions, cap: number = DISPLAY_LIMITS.media.imageBytes, own = true): ImageItem {
   const where = own ? [...at, "path"] : [...at];
   const placeholder: ImageItem = { media: { path: p, mime: "", bytes: 0, sha256: "0".repeat(64) }, alt, width: 1, height: 1, animated: false };
-  if (NOT_A_PATH.test(p)) {
+  if (notAPath(p, opts.facts)) {
     report("URL_NOT_ALLOWED", where, "a media source is a workspace path, never a URL", "save the file in the workspace (media/ for what you make) and give its path");
     return placeholder;
   }
@@ -299,7 +311,7 @@ function checkImage(p: string, alt: string, at: Array<string | number>, opts: Me
  *  is returned when a fault was reported (the refusal wins). */
 function checkFile(p: string, where: Array<string | number>, opts: MediaCheckOptions, rule: { types: readonly string[] | null; cap: number; what: string }): MediaFile {
   const placeholder: MediaFile = { path: p, mime: "", bytes: 0, sha256: "0".repeat(64) };
-  if (NOT_A_PATH.test(p)) {
+  if (notAPath(p, opts.facts)) {
     report("URL_NOT_ALLOWED", where, "a media source is a workspace path, never a URL", "save the file in the workspace (media/ for what you make) and give its path");
     return placeholder;
   }
