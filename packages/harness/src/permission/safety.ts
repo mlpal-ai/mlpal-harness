@@ -277,6 +277,7 @@ const PROTECTED_READ = [
   { test: /\.yodex\/+mcp-auth\b|(^|[\s'"=])mcp-auth\//, reason: "the person's MCP sign-ins (~/.yodex/mcp-auth)" },
   { test: /plugin-hooks\.json|hooks-trust\.json|variable-grants\.json/, reason: "the person's consents and grants (~/.yodex)" },
   { test: /\.yodex\/+(trust|credentials)\.json/, reason: "the engine's trust records and credentials (~/.yodex)" },
+  { test: /\.yodex\/+serve\b/, reason: "the local serve's token (~/.yodex/serve)" },
 ];
 
 /** A deny reason when the command names a file of PROTECTED_READ, else null. */

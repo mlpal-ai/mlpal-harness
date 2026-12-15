@@ -99,6 +99,9 @@ export const DEFAULT_UNREADABLE = [
   // tools-admin (R51): the person's MCP sign-ins and the header secrets the Tools screen stores.
   "~/.yodex/mcp-auth",
   "~/.yodex/person-secrets.json",
+  // A person's local `yodex serve --ui` token, kept for `yodex attach` (yodex serve-token.ts): with it a command could
+  // open serve's terminal, an unconfined shell, or write through its file routes.
+  "~/.yodex/serve",
   "~/.ssh/id_rsa",
   "~/.ssh/id_ed25519",
   "~/.ssh/id_ecdsa",
