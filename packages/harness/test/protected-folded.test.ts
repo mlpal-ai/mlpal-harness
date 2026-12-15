@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { foldName } from "../src/permission/names";
 import { contentSafetyDeny, normalWord, protectedReachAsk, protectedReadDeny } from "../src/permission/safety";
 import { decomposeBash, homeTildeRest } from "../src/permission/shell-decompose";
 
@@ -33,5 +34,17 @@ describe("protected names fold on every platform", () => {
   test("protected writes fold too", () => {
     expect(contentSafetyDeny("/w/.GIT/config")).not.toBeNull();
     expect(contentSafetyDeny("/home/u/.Ssh/id_ed25519")).not.toBeNull();
+  });
+});
+
+describe("letters a case-insensitive disk folds that toLowerCase keeps", () => {
+  // Measured on APFS (macOS 26): `.\u017Fsh` (U+017F, the long s) opens `.ssh`, and `.\u212Aube` (the Kelvin sign) `.kube`.
+  test("the long s and the Kelvin sign reach no protected name", () => {
+    expect(foldName(".\u017Fsh")).toBe(".ssh");
+    expect(foldName(".\u212Aube")).toBe(".kube");
+    expect(contentSafetyDeny("/home/u/.\u017Fsh/authorized_keys")).not.toBeNull();
+    expect(contentSafetyDeny("/home/u/.aws/credential\u017F")).not.toBeNull();
+    expect(protectedReadDeny("cat ~/.yodex/person-\u017Fecrets.json")).not.toBeNull();
+    expect(protectedReadDeny("cat ~/.yodex/credential\u017F.json")).not.toBeNull();
   });
 });
