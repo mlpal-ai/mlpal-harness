@@ -136,6 +136,11 @@ const HOME_MARK = "/~home";
 const SYSTEM_TREE = /^\/(bin|sbin|etc|usr|var|lib|lib64|boot|dev|proc|sys|root|opt|System|Library)(\/|$|\*)/;
 /** The folder that holds the homes, or one user's home. A project inside a home is not one. */
 const HOME_ROOT = /^\/(home|Users)(\/[^/]+)?$/;
+// Windows, in Git Bash's spelling and folded (gitBashPath): Windows' own folders and everything in them; a drive root,
+// its Users folder or one user's home. The splitter has dropped the quotes, so `rm -rf "C:\Program Files"` arrives as
+// the operands `/c/program` and `files`: the first word of a name with a space stands for the folder.
+const WIN_SYSTEM_TREE = /^\/[a-z]\/(windows|program|program files|program files \(x86\)|programdata)(\/|$|\*)/;
+const WIN_ROOT = /^\/[a-z](\/users(\/[^/]+)?)?$/;
 const GLOB = /[*?[]/;
 
 export const RM_ROOT_REASON = "blocked: recursive-force rm targeting a system/home root";
@@ -147,16 +152,32 @@ export interface RmGuardContext {
   cwd?: string;
   /** The session's folders: refused as an rm -rf target, as `<root>/*`, and as any folder that contains one. */
   roots?: readonly string[];
+  /** The host's platform (default process.platform): on win32 paths are read as Git Bash reads them, folded. */
+  platform?: NodeJS.Platform;
+}
+
+/** How the rm guard reads paths on this host: `spell` puts a path in the form the rules compare. */
+interface RmPaths {
+  win: boolean;
+  spell(p: string): string;
+  home: string | undefined;
+}
+
+function rmPaths(platform: NodeJS.Platform): RmPaths {
+  if (platform !== "win32") return { win: false, spell: (p) => p, home: process.env.HOME ? posix.normalize(process.env.HOME) : undefined };
+  // A Windows engine's HOME is unset unless Git Bash started it: the home is the account's profile.
+  const spell = (p: string) => gitBashPath(p).toLowerCase();
+  return { win: true, spell, home: posix.normalize(spell(homedir())) };
 }
 
 /** An rm operand as an absolute, normalized path (`//`, `.` and `..` resolved, no trailing `/`), or undefined when it
  *  is relative and no cwd is known. Quotes are dropped; the home spellings become HOME_MARK. */
-function normalizeOperand(raw: string, cwd: string | undefined): string | undefined {
-  let t = raw.replace(/^(['"])(.*)\1$/, "$2");
-  t = t.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, HOME_MARK);
+function normalizeOperand(raw: string, cwd: string | undefined, paths: RmPaths): string | undefined {
+  let t = paths.spell(raw.replace(/^(['"])(.*)\1$/, "$2"));
+  t = t.replace(paths.win ? /^(~|\$home|\$\{home\}|\$userprofile|\$\{userprofile\})(?=\/|$)/ : /^(~|\$HOME|\$\{HOME\})(?=\/|$)/, HOME_MARK);
   if (!t.startsWith("/")) {
     if (cwd === undefined) return undefined;
-    t = `${cwd}/${t}`;
+    t = `${paths.spell(cwd)}/${t}`;
   }
   const n = posix.normalize(t);
   return n.length > 1 ? n.replace(/\/+$/, "") : n;
@@ -183,18 +204,19 @@ function selfAndAncestors(root: string): string[] {
 }
 
 /** Which rule an rm -rf of `target` (normalized) breaks, if any. */
-function rmTargetDeny(target: string, ctx: RmGuardContext): string | null {
+function rmTargetDeny(target: string, ctx: RmGuardContext, paths: RmPaths): string | null {
   const folder = globbedFolder(target);
-  const home = process.env.HOME ? posix.normalize(process.env.HOME) : undefined;
+  const home = paths.home;
   if (folder === "/" || folder === HOME_MARK || folder === home || SYSTEM_TREE.test(folder) || HOME_ROOT.test(folder)) {
     return RM_ROOT_REASON;
   }
+  if (paths.win && (WIN_SYSTEM_TREE.test(folder) || WIN_ROOT.test(folder))) return RM_ROOT_REASON;
   if (folder.startsWith(`${HOME_MARK}/`)) {
     // `~/…`: judged as the real home's path when known, else only `~` itself was a root.
     if (!home) return null;
-    return rmTargetDeny(home + folder.slice(HOME_MARK.length) + target.slice(folder.length), ctx);
+    return rmTargetDeny(home + folder.slice(HOME_MARK.length) + target.slice(folder.length), ctx, paths);
   }
-  const protectedFolders = (ctx.roots ?? []).flatMap((r) => selfAndAncestors(r));
+  const protectedFolders = (ctx.roots ?? []).flatMap((r) => selfAndAncestors(paths.spell(r)));
   if (protectedFolders.length === 0) return null;
   if (GLOB.test(folder)) {
     const re = globRegExp(folder);
@@ -209,12 +231,13 @@ function rmTargetDeny(target: string, ctx: RmGuardContext): string | null {
  *  seen here. */
 function rootRmDeny(cmd: string, ctx: RmGuardContext): string | null {
   if (!/\brm\b/i.test(cmd) || !/-[a-z]*r/i.test(cmd) || !/-[a-z]*f/i.test(cmd)) return null;
+  const paths = rmPaths(ctx.platform ?? process.platform);
   const tokens = cmd.split(/\s+/).filter(Boolean);
-  const at = tokens.findIndex((t) => /^\\?rm$/i.test(t.split("/").pop() ?? ""));
+  const at = tokens.findIndex((t) => /^\\?rm(\.exe)?$/i.test(paths.spell(t).split("/").pop() ?? ""));
   const operands = tokens.slice(at + 1).filter((t) => !t.startsWith("-"));
   for (const raw of operands) {
-    const target = normalizeOperand(raw, ctx.cwd);
-    const reason = target === undefined ? null : rmTargetDeny(target, ctx);
+    const target = normalizeOperand(raw, ctx.cwd, paths);
+    const reason = target === undefined ? null : rmTargetDeny(target, ctx, paths);
     if (reason) return reason;
   }
   return null;

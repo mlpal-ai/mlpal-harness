@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { gitBashPath, protectedReachAsk, protectedReadDeny } from "../src/permission/safety";
+import { catastrophicDeny, gitBashPath, protectedReachAsk, protectedReadDeny, RM_ROOT_REASON, RM_SESSION_ROOT_REASON } from "../src/permission/safety";
 
 /**
  * Inventory F7 (desktop-apps LEDGER, 2026-12-14): on Windows nothing confines a command, so the protected-reach asks
@@ -87,5 +87,51 @@ describe("protectedReadDeny names the files in Windows spellings", () => {
 
   test("a file of the same name elsewhere is not", () => {
     expect(protectedReadDeny(String.raw`cat "C:\Users\Ana\proj\trust.json"`)).toBeNull();
+  });
+});
+
+/**
+ * Inventory F9 (found 2026-12-15): the rm -rf guard knew only POSIX roots, so `rm -rf /c/Users/x` and `rm -rf C:/`
+ * were not refused on Windows, and the session's folders (`C:\…`) never matched a Git Bash operand.
+ */
+describe("Windows: rm -rf of a drive, Windows' folders, a home or the session's folder is refused", () => {
+  const ctx = { platform: "win32" as const, cwd: String.raw`C:\w\proj`, roots: [String.raw`C:\w\proj`] };
+  test.each([
+    "rm -rf /c",
+    "rm -rf C:/",
+    String.raw`rm -rf 'C:\'`,
+    "rm -rf /c/*",
+    "rm -rf D:/",
+    String.raw`rm -rf "C:\Program Files"`,
+    "rm -rf '/c/Program Files (x86)/x'",
+    "rm -rf C:/Windows/System32",
+    "rm -rf /c/ProgramData",
+    "rm -rf /c/Users",
+    "rm -rf /C/USERS/Ana",
+    "rm -rf C:/Users/Ana/*",
+    "rm -rf $USERPROFILE",
+    "rm -fr ~",
+    "rm.exe -rf /c",
+  ])("%s", (command) => expect(catastrophicDeny(command, ctx)).toBe(RM_ROOT_REASON));
+
+  test.each(["rm -rf C:/W/PROJ", "rm -rf /c/w/proj/*", String.raw`rm -rf "C:\w"`, "rm -rf ..", "rm -rf ../*"])(
+    "the session's folder or one above it: %s",
+    (command) => expect(catastrophicDeny(command, ctx)).toBe(RM_SESSION_ROOT_REASON),
+  );
+
+  test.each([
+    "rm -rf node_modules",
+    "rm -rf C:/w/proj/dist",
+    "rm -rf /c/Users/Ana/other-project/build",
+    String.raw`rm -rf "C:\w\proj\out dir"`,
+    "rm -rf $TEMP/x",
+  ])("ordinary clean-up is not refused: %s", (command) => expect(catastrophicDeny(command, ctx)).toBeNull());
+
+  test("off Windows a Git Bash drive path is an ordinary folder", () => {
+    const linux = { platform: "linux" as const, cwd: "/home/ana/proj", roots: ["/home/ana/proj"] };
+    expect(catastrophicDeny("rm -rf /c", linux)).toBeNull();
+    expect(catastrophicDeny("rm -rf C:/", linux)).toBeNull();
+    expect(catastrophicDeny("rm -rf /home/ana", linux)).toBe(RM_ROOT_REASON);
+    expect(catastrophicDeny(`rm -rf "/home/ana/proj"`, linux)).toBe(RM_SESSION_ROOT_REASON);
   });
 });
