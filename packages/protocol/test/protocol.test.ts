@@ -646,12 +646,27 @@ describe("0.36.0 (standing allows: list and revoke what a person allowed; additi
   });
 });
 
-describe("0.39.0 (Keep live; trust bound to the files shown; additive)", () => {
+describe("0.40.0 (where the engine runs and whether web search is on, on ready; additive)", () => {
   test("version", () => {
-    expect(HARNESS_PROTOCOL_VERSION).toBe("0.39.0");
-    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.39.0");
+    expect(HARNESS_PROTOCOL_VERSION).toBe("0.40.0");
+    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.40.0");
   });
 
+  test("a local serve names this computer and says web search is off and why; an older serve sends neither", () => {
+    const capabilities: ServerCapability[] = ["machine", "web_search_state"];
+    const local = { type: "ready", protocol: "yodex/2", capabilities, machine: { where: "local", name: "Alex's MacBook Pro" }, webSearch: { on: false, reason: "not signed in" } } satisfies ServerMessage;
+    const cloud = { type: "ready", protocol: "yodex/2", capabilities, machine: { where: "cloud" }, webSearch: { on: true } } satisfies ServerMessage;
+    const older = { type: "ready", protocol: "yodex/2" } satisfies ServerMessage;
+    // @ts-expect-error the engine runs on this computer or in a cloud workspace, nowhere else
+    const elsewhere: ServerMessage = { type: "ready", protocol: "yodex/2", machine: { where: "edge" } };
+    const back = JSON.parse(JSON.stringify([local, cloud, older])) as ServerMessage[];
+    expect(back).toEqual([local, cloud, older]);
+    expect(back.map((m) => (m.type === "ready" ? [m.machine?.where, m.webSearch?.on] : null))).toEqual([["local", false], ["cloud", true], [undefined, undefined]]);
+    expect(elsewhere.type).toBe("ready");
+  });
+});
+
+describe("0.39.0 (Keep live; trust bound to the files shown; additive)", () => {
   test("make_live, trust_live and their frames, a live home block and a bound trust survive the wire", () => {
     const capability: ServerCapability = "home_live";
     const make = { type: "make_live", requestId: "r1", hop: "acme-ops", kept_id: "k-ab12" } satisfies ClientMessage;

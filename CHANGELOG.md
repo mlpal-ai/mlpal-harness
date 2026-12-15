@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Protocol 0.40.0: where the engine runs and whether web search is on, on `ready` (additive, 2026-12-14)
+
+A local `yodex serve --ui` on a laptop had no way to tell its UI that it runs on this computer, or that web search is
+off for its runs; the UI showed a cloud workspace and said nothing about web search.
+
+- `ServerCapability` gains `machine`; `ready` gains `machine?: ReadyMachine` (`{where: "local" | "cloud", name?}`),
+  `name` the computer's name on a local serve, for display only.
+- `ServerCapability` gains `web_search_state`; `ready` gains `webSearch?: ReadyWebSearch` (`{on, reason?}`): whether
+  WebSearch and Research are offered to this serve's runs, and a one-line reason when they are not.
+- A client honours each field only beside its capability; without them (an older serve) it keeps its own default.
+
 ### An assignment that cannot reach HOME leaves a later ~/ as written (2026-12-10)
 
 - A home tilde (`~`, `~/…`) stayed a run-time value after ANY environment change earlier on the line, so

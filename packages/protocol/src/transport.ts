@@ -92,6 +92,21 @@ export type SessionArchiveFilter = "exclude" | "include" | "only";
  *  claim. Only the publication's author is named; everyone else is a user and gets no `viewer`. */
 export type ReadyViewer = "author";
 
+/** 0.40.0 (capability "machine"): where the engine runs, as the person sees it. `local` is a serve on the person's own
+ *  computer, and `name` is that computer's name (its host name or the name the person gave it), for display only;
+ *  `cloud` is a hosted workspace. */
+export interface ReadyMachine {
+  where: "local" | "cloud";
+  name?: string;
+}
+
+/** 0.40.0 (capability "web_search_state"): whether WebSearch and Research are offered to this serve's runs. When off,
+ *  `reason` is one line for the person (e.g. "not signed in"); a client says it and keeps the tools out of its hints. */
+export interface ReadyWebSearch {
+  on: boolean;
+  reason?: string;
+}
+
 /** What a server can do beyond yodex/1. Absent from `ready` on a yodex/1 server. */
 export type ServerCapability =
   | "questions" // question_request / question_response round-trips, parked questions on load_session
@@ -139,6 +154,8 @@ export type ServerCapability =
   | "criteria" // 0.37.0 (criteria.ts): run.criteria and run.waive, the engine's Criteria tool, permission_request.criterion, SessionSummary.criteria
   | "briefs" // 0.37.0 (briefs.ts): run.brief, `budget` frames, budget_response, SessionSummary.budget; the engine pauses a run at its limits
   | "hop_trust" // 0.37.0 (hop-install.ts): hops rows carry `unavailable`, a home `trustable`; trust_hop → hop_trusted; a workspace's own serve only
+  | "machine" // 0.40.0: ready.machine says where the engine runs (this computer, or a cloud workspace) and the computer's name
+  | "web_search_state" // 0.40.0: ready.webSearch says whether WebSearch and Research are on for this serve's runs, and why not
   | "home_live" // 0.39.0 (live-blocks.ts): make_live → live_made, trust_live → live_trusted; kept[].live; HomeView.live; a workspace's own serve only
   | "catch_up" // 0.37.0 (catch-up.ts): catch_up → the "Since you left" summary of a session since the person's last look
   | "spoken_catchup" // 0.37.0: POST voice-catchup beside the page, behind the same cookie: a session's or the inbox's catch-up as words, then GET voice-catchup/<id> their audio, made with the serve's own credential (spoken-catchup.ts)
@@ -721,6 +738,10 @@ export type ServerMessage =
       /** 0.32.0 (capability "viewer"): this connection's verified principal is the publication's author, on their own
        *  hosted instance. Absent for anyone else, and from a server without the capability (a client reads it as a user). */
       viewer?: ReadyViewer;
+      /** 0.40.0 (capability "machine"). Absent from an older server: a client keeps its own default. */
+      machine?: ReadyMachine;
+      /** 0.40.0 (capability "web_search_state"). Absent from an older server: a client assumes nothing about web search. */
+      webSearch?: ReadyWebSearch;
     }
   /** `childSessionId` (capability "subagents"): `event` belongs to that sub-agent of `sessionId`
    *  and rides the parent's connection while the child runs. */
@@ -1013,4 +1034,4 @@ export const CLOSE_PRINCIPAL_REFUSED = { code: 4403, reason: "principal refused"
 
 /** This package's version, sent as `ready.engine.harnessProtocol`. Kept equal to package.json
  *  (a test checks). */
-export const HARNESS_PROTOCOL_VERSION = "0.39.0";
+export const HARNESS_PROTOCOL_VERSION = "0.40.0";
