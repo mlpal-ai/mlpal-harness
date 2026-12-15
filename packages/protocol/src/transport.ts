@@ -16,6 +16,7 @@ import type { CriteriaCounts, CriteriaRefusal, CriterionInput, CriterionServed, 
 import type { BriefErrorCode, BudgetFrame, BudgetResponseMessage, BudgetView, RunBrief } from "./briefs.js";
 import type { CatchUpErrorCode, CatchUpFrame, CatchUpRequest } from "./catch-up.js";
 import type { HopAvailability, HopTrustedFrame, HopTrustErrorCode, TrustHopMessage } from "./hop-install.js";
+import type { HopInstalledFrame, HopOrigin, InstallMineHopMessage, ListMineHopsMessage, MineHopsErrorCode, MineHopsFrame } from "./hops-mine.js";
 import type { LiveClientMessage, LiveRefusal, LiveServerMessage } from "./live-blocks.js";
 
 /**
@@ -156,6 +157,7 @@ export type ServerCapability =
   | "hop_trust" // 0.37.0 (hop-install.ts): hops rows carry `unavailable`, a home `trustable`; trust_hop → hop_trusted; a workspace's own serve only
   | "machine" // 0.40.0: ready.machine says where the engine runs (this computer, or a cloud workspace) and the computer's name
   | "web_search_state" // 0.40.0: ready.webSearch says whether WebSearch and Research are on for this serve's runs, and why not
+  | "hops_mine" // 0.42.0 (hops-mine.ts): list_mine_hops → mine_hops, install_mine_hop → hop_installed; hops rows carry `origin`; a person's own computer only
   | "home_needs" // 0.41.0 (home-needs.ts): home blocks declare `needs` and `source`; a block not run for an unmet need carries HomeBlock.needs, a trust offer HomeView.sources
   | "home_live" // 0.39.0 (live-blocks.ts): make_live → live_made, trust_live → live_trusted; kept[].live; HomeView.live; a workspace's own serve only
   | "catch_up" // 0.37.0 (catch-up.ts): catch_up → the "Since you left" summary of a session since the person's last look
@@ -283,6 +285,8 @@ export interface HopInfo extends HopAvailability {
   description?: string;
   /** builtin, or the directory it was installed in (project/user). */
   source: "builtin" | "project" | "user";
+  /** 0.42.0 (capability "hops_mine"): `mine` when this version was installed from the person's own MLPal account. */
+  origin?: HopOrigin;
   current: boolean;
   warm: boolean;
 }
@@ -724,6 +728,9 @@ export type ClientMessage =
   | CatchUpRequest
   /** 0.37.0 (capability "hop_trust") hop-install.ts. */
   | TrustHopMessage
+  /** 0.42.0 (capability "hops_mine") hops-mine.ts. */
+  | ListMineHopsMessage
+  | InstallMineHopMessage
   /** 0.39.0 (capability "home_live") live-blocks.ts. */
   | LiveClientMessage;
 
@@ -897,6 +904,9 @@ export type ServerMessage =
   | CatchUpFrame
   /** 0.37.0 (capability "hop_trust") hop-install.ts. */
   | HopTrustedFrame
+  /** 0.42.0 (capability "hops_mine") hops-mine.ts. */
+  | MineHopsFrame
+  | HopInstalledFrame
   /** 0.39.0 (capability "home_live") live-blocks.ts. */
   | LiveServerMessage
   | {
@@ -963,6 +973,8 @@ export type ErrorCode =
   | CatchUpErrorCode
   /** 0.37.0 (capability "hop_trust"): hop-install.ts. */
   | HopTrustErrorCode
+  /** 0.42.0 (capability "hops_mine"): hops-mine.ts. */
+  | MineHopsErrorCode
   /** 0.39.0 (capability "home_live"): live-blocks.ts. */
   | LiveRefusal;
 
@@ -1035,4 +1047,4 @@ export const CLOSE_PRINCIPAL_REFUSED = { code: 4403, reason: "principal refused"
 
 /** This package's version, sent as `ready.engine.harnessProtocol`. Kept equal to package.json
  *  (a test checks). */
-export const HARNESS_PROTOCOL_VERSION = "0.41.0";
+export const HARNESS_PROTOCOL_VERSION = "0.42.0";

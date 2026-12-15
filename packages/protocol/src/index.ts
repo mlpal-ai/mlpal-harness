@@ -24,4 +24,5 @@ export * from "./criteria.js";
 export * from "./briefs.js";
 export * from "./catch-up.js";
 export * from "./hop-install.js";
+export * from "./hops-mine.js";
 export * from "./live-blocks.js";

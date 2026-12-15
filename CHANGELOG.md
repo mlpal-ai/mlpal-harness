@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Protocol 0.42.0: a person's own HOPs on their own computer (2026-12-15)
+
+- Capability `hops_mine` (hops-mine.ts), offered by a serve on a person's own computer only: `list_mine_hops` →
+  `mine_hops` (one row per HOP name the person uploaded to MLPal, its newest version, or `state: "unavailable"` with a
+  stable reason and the serve's own calm line), `install_mine_hop` → `hop_installed`, and error codes
+  `mine_unavailable`, `mine_not_found`, `mine_install_failed`. A `hops` row may carry `origin: "mine"`. Additive: an
+  older client never asks, and strips the new field.
+
 ### Autopilot keeps the judge where nothing confines it; project settings wait for trust (2026-12-15)
 
 For yodex 0.11.0's no-sandbox default on a person's own computer (the founder's decision of 15 Dec 2026).
