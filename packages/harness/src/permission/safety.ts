@@ -282,8 +282,9 @@ const PROTECTED_READ = [
 
 /** A deny reason when the command names a file of PROTECTED_READ, else null. */
 export function protectedReadDeny(command: string): string | null {
-  // matched as a case-insensitive, normalising file system resolves names (review-media R8): `~/.YODEX` is `~/.yodex`
-  for (const c of [command, ...splitShellCommands(command)].map(foldName)) {
+  // matched as a case-insensitive, normalising file system resolves names (review-media R8): `~/.YODEX` is `~/.yodex`;
+  // a backslash as a slash, so Windows spellings (`C:\Users\x\.yodex\trust.json`) and escaped slashes are named too
+  for (const c of [command, ...splitShellCommands(command)].map((t) => foldName(t.replace(/\\/g, "/")))) {
     for (const rule of PROTECTED_READ) if (rule.test.test(c)) return `blocked: ${rule.reason} is not for commands`;
   }
   return null;
@@ -318,46 +319,76 @@ export interface ReachContext {
   home?: string;
   /** The folder the command runs in; absent or unknown: see protectedReachAsk. */
   cwd?: string;
+  /** The host's platform (default process.platform): on win32 paths are read as Git Bash reads them. */
+  platform?: NodeJS.Platform;
 }
 
 // compared folded, as a case-insensitive, normalising file system resolves names (review-media R8): `~/.YODEX` is the
-// state directory on APFS
-type Ctx = { home: string; cwd?: string };
+// state directory on APFS. `win`: home, folder and words are in Git Bash's spelling (gitBashPath).
+type Ctx = { home: string; cwd?: string; win?: boolean };
 
-/** A home directory, by its normal form: the person's own, any /home/<u> or /Users/<u>, or /root. */
-const isHome = (raw: string, home: string): boolean => {
+/**
+ * A Windows path in Git Bash's spelling, the one form the reach rules compare: `C:\Users\x` and `C:/Users/x` are
+ * `/c/Users/x`, `\\?\C:\x` is `/c/x`, every backslash is a slash. The decomposer has already removed bash's escapes,
+ * so a backslash left in a word is a literal one, which Windows reads as a separator. A drive-relative `C:x` is left
+ * as it is (relative).
+ */
+export function gitBashPath(p: string): string {
+  const s = p.replace(/\\/g, "/").replace(/^\/\/[?.]\/(?=[A-Za-z]:)/, "");
+  const d = /^([A-Za-z]):(?=\/|$)/.exec(s);
+  return d ? `/${d[1]!.toLowerCase()}${s.slice(2)}` : s;
+}
+
+/** The path Node opens for a Git Bash drive path (`/c/x` is `C:/x`); any other path as it is. */
+function windowsPath(p: string): string {
+  const d = /^\/([A-Za-z])(?=\/|$)/.exec(p);
+  return d ? `${d[1]!.toUpperCase()}:${p.slice(2) || "/"}` : p;
+}
+
+// Folded. Under Git Bash a home is /c/Users/<u> (any drive); /home/<u> only if someone made one.
+const HOME_DIR = { posix: /^\/(?:home|users)\/[^/]+$/, win: /^(?:\/[a-z])?\/(?:home|users)\/[^/]+$/ };
+const STATE_DIR = {
+  posix: /^(\/(?:home|users)\/[^/]+\/\.(?:yodex|mlpal)|\/root\/\.(?:yodex|mlpal))(?:\/|$)/,
+  win: /^((?:\/[a-z])?\/(?:home|users)\/[^/]+\/\.(?:yodex|mlpal))(?:\/|$)/,
+};
+/** A drive, or a drive's Users folder, under Git Bash: above every home on it. */
+const DRIVE_OR_USERS = /^\/[a-z](?:\/users)?$/;
+
+/** A home directory, by its normal form: the person's own, any /home/<u> or /Users/<u> (on Windows on any drive), or
+ *  /root. */
+const isHome = (raw: string, ctx: Ctx): boolean => {
   const p = foldName(raw);
-  return p === foldName(home) || /^\/(?:home|users)\/[^/]+$/.test(p) || p === "/root";
+  return p === foldName(ctx.home) || (ctx.win ? HOME_DIR.win : HOME_DIR.posix).test(p) || p === "/root";
 };
 /** The state directory (the home's .yodex or .mlpal) that holds the path, folded, or null. */
-const inState = (raw: string, home: string): string | null => {
+const inState = (raw: string, ctx: Ctx): string | null => {
   const p = foldName(raw);
-  const h = foldName(home);
+  const h = foldName(ctx.home);
   for (const name of STATE_NAMES) {
     if (p === `${h}/${name}` || p.startsWith(`${h}/${name}/`)) return `${h}/${name}`;
   }
-  const m = /^(\/(?:home|users)\/[^/]+\/\.(?:yodex|mlpal)|\/root\/\.(?:yodex|mlpal))(?:\/|$)/.exec(p);
+  const m = (ctx.win ? STATE_DIR.win : STATE_DIR.posix).exec(p);
   return m ? m[1]! : null;
 };
 /** A directory above a state directory: what a many-file reader pointed there reaches. */
-const aboveState = (raw: string, home: string): boolean => {
+const aboveState = (raw: string, ctx: Ctx): boolean => {
   const p = foldName(raw);
-  return p === "/" || p === "/home" || p === "/users" || isHome(raw, home);
+  return p === "/" || p === "/home" || p === "/users" || (ctx.win && DRIVE_OR_USERS.test(p)) || isHome(raw, ctx);
 };
 /** The trees under ~/.yodex that HOPs, packs and the person's skills run from: readable as any folder is. */
 const OPEN_TREES = ["hops", "plugins", "skills"];
 
 /** REVIEW-5 R5-2(a): a path inside a state directory that is the directory itself or a directory in it other than the
  *  skills, HOPs and plugins trees (a file there, ~/.yodex/YODEX.md, is not). */
-function stateDirectory(p: string, home: string): boolean {
-  const root = inState(p, home);
+function stateDirectory(p: string, ctx: Ctx): boolean {
+  const root = inState(p, ctx);
   if (!root) return false;
   const f = foldName(p);
   if (f === root) return true;
   const first = f.slice(root.length + 1).split("/")[0]!;
   if (root.endsWith("/.yodex") && OPEN_TREES.includes(first)) return false;
   try {
-    return statSync(p).isDirectory();
+    return statSync(ctx.win ? windowsPath(p) : p).isDirectory();
   } catch {
     return false;
   }
@@ -377,7 +408,7 @@ function stateDirectory(p: string, home: string): boolean {
  * when it is unknown); `~-`, `$OLDPWD`/`${OLDPWD}` are known only at run time (null, `runtime`). A word with none of
  * these comes back as it is. (The decomposer marks a word that starts with an unquoted `~`; this is what it expands to.)
  */
-export function expandLeading(word: string, ctx: { home: string; cwd?: string }): { word: string } | { runtime: true } | null {
+export function expandLeading(word: string, ctx: { home: string; cwd?: string; win?: boolean }): { word: string } | { runtime: true } | null {
   // the home tilde is the decomposer's own definition (homeTildeRest), so the two never disagree about `~` and `~/…`
   const home = homeTildeRest(word);
   if (home !== null) return { word: ctx.home + home };
@@ -389,10 +420,12 @@ export function expandLeading(word: string, ctx: { home: string; cwd?: string })
     if (t[1] === "-") return { runtime: true };
     return { word: (t[2] ? `/home/${t[2]}` : ctx.home) + word.slice(t[0].length) };
   }
-  const v = /^(?:\$(HOME|PWD|OLDPWD)|\$\{(HOME|PWD|OLDPWD)(?:[:\-+=?][^}]*)?\})(?=\/|$)/.exec(word);
+  const v = /^(?:\$(HOME|PWD|OLDPWD|USERPROFILE)|\$\{(HOME|PWD|OLDPWD|USERPROFILE)(?:[:\-+=?][^}]*)?\})(?=\/|$)/.exec(word);
   if (!v) return { word };
   const name = v[1] ?? v[2];
-  if (name === "HOME") return { word: ctx.home + word.slice(v[0].length) };
+  // Git Bash keeps Windows' USERPROFILE: the same home as HOME, in Windows spelling. Elsewhere it is any variable.
+  if (name === "USERPROFILE" && !ctx.win) return { word };
+  if (name === "HOME" || name === "USERPROFILE") return { word: ctx.home + word.slice(v[0].length) };
   if (name === "PWD") return ctx.cwd ? { word: ctx.cwd + word.slice(v[0].length) } : null;
   return { runtime: true };
 }
@@ -437,11 +470,11 @@ function reachWithoutNaming(word: string, ctx: Ctx): string | null {
   if (!n.pattern) return null;
   // A pattern inside a state directory, or one whose literal part is a home (or above) and whose next segment could
   // name one, reaches files there no rule can name.
-  if (inState(n.literal, ctx.home)) return `${word.slice(0, 60)} is a pattern inside ${inState(n.literal, ctx.home)}`;
-  if (aboveState(n.literal, ctx.home)) {
+  if (inState(n.literal, ctx)) return `${word.slice(0, 60)} is a pattern inside ${inState(n.literal, ctx)}`;
+  if (aboveState(n.literal, ctx)) {
     const rest = n.path.slice(n.literal === "/" ? 1 : n.literal.length + 1);
     const [first = "", ...more] = rest.split("/");
-    const named = isHome(n.literal, ctx.home) ? couldName(first) : /yodex|mlpal/i.test(foldName(rest)) || more.some((s) => couldName(s));
+    const named = isHome(n.literal, ctx) ? couldName(first) : /yodex|mlpal/i.test(foldName(rest)) || more.some((s) => couldName(s));
     if (named) return `${word.slice(0, 60)} is a pattern that can reach a home's .yodex or .mlpal`;
   }
   return null;
@@ -527,18 +560,24 @@ function dirOption(tool: string, args: readonly string[]): string | null {
   return null;
 }
 
+/** A command word's tool: its last path part; on Windows folded and without `.exe`, as Git Bash finds `FIND.EXE`. */
+function toolOf(word: string, win: boolean): string {
+  const tool = word.split("/").pop()!;
+  return win ? tool.toLowerCase().replace(/\.exe$/, "") : tool;
+}
+
 /** The rules for one simple command's words in a folder: why it asks, or null. */
 function judgeCommand(words: string[], ctx: Ctx): string | null {
   const [name = "", ...args] = words;
-  const tool = name.split("/").pop()!;
+  const tool = toolOf(name, ctx.win === true);
   for (const w of words) {
     const why = reachWithoutNaming(w, ctx);
     if (why) return `this command could reach the person's keys without naming them: ${why}`;
   }
   const operands = args.map((w) => normalWord(w, ctx)).filter((n): n is NonNullable<typeof n> => n !== null && !n.pattern);
-  const inside = operands.find((n) => stateDirectory(n.path, ctx.home));
+  const inside = operands.find((n) => stateDirectory(n.path, ctx));
   if (inside) return `${tool} on ${inside.path} reaches the person's keys: name the file you mean`;
-  const above = operands.find((n) => aboveState(n.path, ctx.home));
+  const above = operands.find((n) => aboveState(n.path, ctx));
   if (above && readsMany(tool, args)) return `${tool} over ${above.path} reaches the person's keys: name the folder you mean`;
   return null;
 }
@@ -555,7 +594,9 @@ function withRedirectTargets(raw: readonly string[]): string[] {
 }
 
 export function protectedReachAsk(command: string, context: ReachContext = {}): string | null {
-  const ctx: Ctx = { home: context.home ?? homedir(), ...(context.cwd ? { cwd: context.cwd } : {}) };
+  const win = (context.platform ?? process.platform) === "win32";
+  const spell = (w: string): string => (win ? gitBashPath(w) : w);
+  const ctx: Ctx = { home: spell(context.home ?? homedir()), ...(context.cwd ? { cwd: spell(context.cwd) } : {}), win };
   let lines: string[][];
   try {
     const d = decomposeBash(command);
@@ -567,9 +608,9 @@ export function protectedReachAsk(command: string, context: ReachContext = {}): 
   // R6-3: a tool's directory option is an operand, and that command's folder. The decomposer strips git's global
   // options from its forms, so the options are read from the line's raw simple commands.
   for (const sub of splitShellCommands(command)) {
-    const raw = sub.split(/\s+/).map((w) => w.replace(/^['"]+|['"]+$/g, ""));
+    const raw = sub.split(/\s+/).map((w) => spell(w.replace(/^['"]+|['"]+$/g, "")));
     const at = raw.findIndex((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
-    const tool = (raw[at] ?? "").split("/").pop()!;
+    const tool = toolOf(raw[at] ?? "", win);
     const dir = dirOption(tool, raw.slice(at + 1));
     if (dir === null) continue;
     const n = normalWord(dir, ctx);
@@ -578,14 +619,14 @@ export function protectedReachAsk(command: string, context: ReachContext = {}): 
       if (why) return `this command could reach the person's keys without naming them: ${why}`;
       continue;
     }
-    if (stateDirectory(n.path, ctx.home)) return `${tool} working in ${n.path} reaches the person's keys`;
-    const inDir = judgeCommand(withRedirectTargets(raw.slice(at)), { home: ctx.home, cwd: n.path });
+    if (stateDirectory(n.path, ctx)) return `${tool} working in ${n.path} reaches the person's keys`;
+    const inDir = judgeCommand(withRedirectTargets(raw.slice(at)), { home: ctx.home, cwd: n.path, win });
     if (inDir) return inDir;
   }
   for (const raw of lines) {
-    const words = withRedirectTargets(raw.map((w) => w.replace(/^['"]+|['"]+$/g, "")));
+    const words = withRedirectTargets(raw.map((w) => w.replace(/^['"]+|['"]+$/g, ""))).map(spell);
     const [name = "", ...args] = words;
-    const tool = name.split("/").pop()!;
+    const tool = toolOf(name, win);
     const why = judgeCommand(words, ctx);
     if (why) return why;
     // The folder the next command of the line runs in.
