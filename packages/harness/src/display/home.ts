@@ -10,6 +10,8 @@ import {
   type DisplayKind,
   type DisplayError,
   type HomeBlock,
+  type HomeBlockNeed,
+  homeNeedSentence,
   type HomeRefreshError,
   type HomeScripts,
   type HomeView,
@@ -59,7 +61,17 @@ export interface HomeResolverOptions {
    *  (protocol live-blocks.ts) are two resolvers shares one, so the home runs at most HOME_LIMITS.concurrency scripts
    *  at once in all. Absent: its own. */
   slots?: HomeSlots;
+  /** 0.41.0 (protocol home-needs.ts): asked before each refresh of a block that declares `needs` or a `source`: the
+   *  needs not met (the block is not run, and says so), the source's answer for the script's stdin, or why the read
+   *  failed. Absent (a host that checks nothing): a block's needs are taken as met, and a source as not signed in. */
+  prepare?: (block: HopUiBlock, signal: AbortSignal) => Promise<HomePrepared>;
 }
+
+/** What `prepare` found for one refresh. */
+export type HomePrepared =
+  | { ok: true; stdin?: string }
+  | { ok: false; needs: HomeBlockNeed[] }
+  | { ok: false; error: "timeout" | "tool_error" | "cancelled"; detail: string; ms: number };
 
 /** At most `size` scripts at once; the rest wait their turn in order. */
 export class HomeSlots {
@@ -126,6 +138,8 @@ interface Entry {
   error?: HomeRefreshError;
   /** With `trust_lost`, the digest of what changed (HomeBlock.trust_digest). */
   trustDigest?: string;
+  /** 0.41.0: the newest refresh did not run the block for these. */
+  needs?: HomeBlockNeed[];
   revision: number;
 }
 
@@ -224,6 +238,7 @@ export class HomeResolver {
       display: e.display,
       ...(e.error ? { error: e.error } : {}),
       ...(e.error === "trust_lost" && e.trustDigest ? { trust_digest: e.trustDigest } : {}),
+      ...(e.needs ? { needs: e.needs.map((n) => ({ ...n })) } : {}),
     };
   }
 
@@ -248,7 +263,18 @@ export class HomeResolver {
   }
 
   private async resolve(b: HopUiBlock, signal: AbortSignal, attemptedBefore: number | null): Promise<void> {
-    const ran = await this.opts.run({ block: b.id, ...(b.tool ? { tool: b.tool } : { scriptPath: b.scriptPath }), signal });
+    const prepared = await this.prepare(b, signal);
+    if (!prepared.ok) {
+      if ("needs" in prepared) return this.unmet(b, prepared.needs);
+      if (prepared.error === "cancelled") {
+        this.entries.get(b.id)!.attemptedAt = attemptedBefore;
+        this.metrics.increment("home.refresh", 1, { outcome: "cancelled" });
+        return;
+      }
+      this.log.warn("home.block.refresh_failed", { hop: this.hopLabel, block: b.id, error: prepared.error, ms: prepared.ms, stage: "source" });
+      return this.fail(b, prepared.error);
+    }
+    const ran = await this.opts.run({ block: b.id, ...(b.tool ? { tool: b.tool } : { scriptPath: b.scriptPath }), signal, ...(prepared.stdin !== undefined ? { stdin: prepared.stdin } : {}) });
     this.metrics.histogram("home.script_ms", ran.ms, { hop: this.opts.hop.name });
     if (!ran.ok) {
       if (ran.error === "cancelled") {
@@ -269,10 +295,17 @@ export class HomeResolver {
     const e = this.entries.get(b.id)!;
     const at = this.now();
     const display = blockDisplay(b, out, e.revision + 1);
-    Object.assign(e, { display, as_of: out.as_of ?? new Date(at).toISOString(), goodAt: at, displayAt: at, current: true, error: undefined, trustDigest: undefined, revision: display.revision });
+    Object.assign(e, { display, as_of: out.as_of ?? new Date(at).toISOString(), goodAt: at, displayAt: at, current: true, error: undefined, trustDigest: undefined, needs: undefined, revision: display.revision });
     this.metrics.increment("home.refresh", 1, { outcome: "ok" });
     this.log.info("home.block.refreshed", { hop: this.hopLabel, block: b.id, kind: out.kind, ms: ran.ms, stdout_bytes: Buffer.byteLength(ran.stdout), revision: display.revision });
     this.writeCache(b.id, { v: 2, stdout: ran.stdout, ran_at: new Date(at).toISOString(), revision: display.revision });
+  }
+
+  /** A block with neither needs nor a source runs as it is; otherwise the host says what it found. */
+  private prepare(b: HopUiBlock, signal: AbortSignal): Promise<HomePrepared> {
+    if (!b.needs && !b.source) return Promise.resolve({ ok: true });
+    if (this.opts.prepare) return this.opts.prepare(b, signal);
+    return Promise.resolve(b.source ? { ok: false, needs: [{ kind: "platform", name: b.source, state: "signed_out" }] } : { ok: true });
   }
 
   /** The refresh failed: the last good block stays (stale); a block with none shows the newest valid fallback alone. */
@@ -280,12 +313,29 @@ export class HomeResolver {
     const e = this.entries.get(b.id)!;
     e.error = error;
     e.trustDigest = trustDigest;
+    e.needs = undefined;
     e.current = false;
     this.metrics.increment("home.refresh", 1, { outcome: error });
     if (e.goodAt !== null || fallback === undefined) return;
+    this.fallbackOnly(b, e, fallback);
+  }
+
+  /** 0.41.0: the block was not run because something it needs is not here. Not a failure: no `error`; the last good
+   *  block stays (stale), and a block with none carries the first need's sentence as its text, for an older client. */
+  private unmet(b: HopUiBlock, needs: HomeBlockNeed[]): void {
+    const e = this.entries.get(b.id)!;
+    Object.assign(e, { needs, error: undefined, trustDigest: undefined, current: false });
+    this.metrics.increment("home.refresh", 1, { outcome: "needs" });
+    this.log.info("home.block.needs", { hop: this.hopLabel, block: b.id, needs: needs.map((n) => `${n.kind}:${n.name}:${n.state}`) });
+    if (e.goodAt !== null) return;
+    const first = needs[0]!;
+    this.fallbackOnly(b, e, [homeNeedSentence(first), first.setup].filter(Boolean).join(" "));
+  }
+
+  private fallbackOnly(b: HopUiBlock, e: Entry, text: string): void {
     const revision = e.revision + 1;
     const at = this.now();
-    e.display = { v: 1, block_id: b.id, revision, op: "snapshot", level: "text", fallback: { text: fallback }, source: { by: "host", origin: "home" }, title: b.title, status: "fallback_only" };
+    e.display = { v: 1, block_id: b.id, revision, op: "snapshot", level: "text", fallback: { text }, source: { by: "host", origin: "home" }, title: b.title, status: "fallback_only" };
     Object.assign(e, { as_of: new Date(at).toISOString(), displayAt: at, current: true, revision });
   }
 

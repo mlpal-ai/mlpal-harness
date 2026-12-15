@@ -30,6 +30,24 @@ For yodex 0.11.0's no-sandbox default on a person's own computer (the founder's 
   effects; a host picks its default mode by it.
 - Windows' sandbox line reads "none on Windows, so commands run as you".
 
+### Protocol 0.41.0: a home block says what it needs, and can be handed a platform read (additive, 2026-12-15)
+
+A HOP's home blocks are its author's scripts, free to read anything: a CLI on the computer, a third-party API, a file.
+When what a script relies on was missing, the block failed ("could not be loaded"), or a host switched a HOP's whole
+home off by its name. Now the HOP says what each block needs, and the engine says it calmly, per block, on every
+surface (protocol `home-needs.ts`).
+
+- `ui.home.blocks[].needs`: `binary:<name>` / `mcp:<name>`, entries of the HOP's own `requires` (the loader refuses one
+  that names no entry). `ui.home.blocks[].source`: one platform read from the engine's closed list (`HOME_SOURCES`:
+  `usage`), handed to the block's script on stdin as `{source, as_of, data}`; the script never holds a key.
+- `HomeBlock.needs` (`HomeBlockNeed`: kind, name, state, the entry's `setup`): the block was not run for these. Not an
+  error (`error` absent); the last good block stays, stale, or, with none, the first need's sentence
+  (`homeNeedSentence`) is its text fallback, which an older client draws as is.
+- `HomeView.sources`: with `trustable`, the platform reads the HOP's home makes with the person's sign-in.
+- `describe_hop`'s blocks carry `needs` and `source`. `ServerCapability` gains `home_needs`.
+- Harness: `HomeResolverOptions.prepare` (the host checks needs and makes the read before each refresh of a block that
+  declares either), `HomePrepared`, and `HomeScript.stdin`.
+
 ### Protocol 0.40.0: where the engine runs and whether web search is on, on `ready` (additive, 2026-12-14)
 
 A local `yodex serve --ui` on a laptop had no way to tell its UI that it runs on this computer, or that web search is

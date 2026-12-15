@@ -29,6 +29,9 @@ export interface HomeScript {
   tool?: HomeToolCall;
   /** Aborting it kills the script's process group; the outcome is `cancelled`. */
   signal?: AbortSignal;
+  /** 0.41.0 (protocol home-needs.ts): what the script reads on stdin, the block's platform source as the engine read
+   *  it; absent: stdin is closed (/dev/null). */
+  stdin?: string;
 }
 
 export type ScriptOutcome =
@@ -85,11 +88,11 @@ export function createHomeScriptRunner(opts: HomeScriptRunnerOptions): HomeScrip
       }
     }
     if (script.signal?.aborted) return { ok: false, error: "cancelled", detail: "no one waits for it", ms: 0, stderrBytes: 0, stderrTail: "" };
-    return spawnScript(command, opts.exec, opts.cwd, timeoutMs, maxBytes, started, script.signal, opts.pinned === true);
+    return spawnScript(command, opts.exec, opts.cwd, timeoutMs, maxBytes, started, script.signal, opts.pinned === true, script.stdin);
   };
 }
 
-function spawnScript(command: string, exec: ExecPolicy, cwd: string, timeoutMs: number, maxBytes: number, started: number, signal: AbortSignal | undefined, pinned: boolean): Promise<ScriptOutcome> {
+function spawnScript(command: string, exec: ExecPolicy, cwd: string, timeoutMs: number, maxBytes: number, started: number, signal: AbortSignal | undefined, pinned: boolean, stdin: string | undefined): Promise<ScriptOutcome> {
   return new Promise((resolve) => {
     const leased = leaseFor(exec, command);
     const lease = pinned ? { ...leased, env: scrubForIsolation(leased.env) } : leased;
@@ -110,7 +113,7 @@ function spawnScript(command: string, exec: ExecPolicy, cwd: string, timeoutMs: 
     let child: ChildProcess;
     try {
       const argv = exec.wrap(shellArgv(command));
-      child = spawnTree(argv, { cwd, env: lease.env, stdio: ["ignore", "pipe", "pipe"] }, "ownGroup");
+      child = spawnTree(argv, { cwd, env: lease.env, stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"] }, "ownGroup");
     } catch (e) {
       void lease.release();
       return resolve({ ok: false, error: "not_started", detail: (e as Error).message, ms: Date.now() - started, stderrBytes: 0, stderrTail: "" });
@@ -130,6 +133,11 @@ function spawnScript(command: string, exec: ExecPolicy, cwd: string, timeoutMs: 
       child.kill("SIGKILL");
       closePipesSoon();
     };
+    if (stdin !== undefined && child.stdin) {
+      // a script that never reads its stdin, or exits first, closes the pipe: that is its business, not a failure
+      child.stdin.on("error", () => {});
+      child.stdin.end(stdin);
+    }
     const onAbort = () => kill("cancelled");
     signal?.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => kill("timeout"), timeoutMs);

@@ -156,6 +156,7 @@ export type ServerCapability =
   | "hop_trust" // 0.37.0 (hop-install.ts): hops rows carry `unavailable`, a home `trustable`; trust_hop → hop_trusted; a workspace's own serve only
   | "machine" // 0.40.0: ready.machine says where the engine runs (this computer, or a cloud workspace) and the computer's name
   | "web_search_state" // 0.40.0: ready.webSearch says whether WebSearch and Research are on for this serve's runs, and why not
+  | "home_needs" // 0.41.0 (home-needs.ts): home blocks declare `needs` and `source`; a block not run for an unmet need carries HomeBlock.needs, a trust offer HomeView.sources
   | "home_live" // 0.39.0 (live-blocks.ts): make_live → live_made, trust_live → live_trusted; kept[].live; HomeView.live; a workspace's own serve only
   | "catch_up" // 0.37.0 (catch-up.ts): catch_up → the "Since you left" summary of a session since the person's last look
   | "spoken_catchup" // 0.37.0: POST voice-catchup beside the page, behind the same cookie: a session's or the inbox's catch-up as words, then GET voice-catchup/<id> their audio, made with the serve's own credential (spoken-catchup.ts)
@@ -1034,4 +1035,4 @@ export const CLOSE_PRINCIPAL_REFUSED = { code: 4403, reason: "principal refused"
 
 /** This package's version, sent as `ready.engine.harnessProtocol`. Kept equal to package.json
  *  (a test checks). */
-export const HARNESS_PROTOCOL_VERSION = "0.40.0";
+export const HARNESS_PROTOCOL_VERSION = "0.41.0";

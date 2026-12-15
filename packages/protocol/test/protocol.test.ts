@@ -25,6 +25,14 @@ import {
   VOICE_INPUT_PATH,
   showInputSchema,
   type HomeView,
+  type HomeBlock,
+  type HomeBlockNeed,
+  homeNeedSentence,
+  HOME_NEED_KINDS,
+  HOME_NEED_REF,
+  HOME_NEED_STATES,
+  HOME_SOURCE_NAMES,
+  HOME_SOURCES,
   type HopUiView,
   type UiStateErrorCode,
   SESSION_SEARCH_QUERY_CHARS,
@@ -646,11 +654,39 @@ describe("0.36.0 (standing allows: list and revoke what a person allowed; additi
   });
 });
 
-describe("0.40.0 (where the engine runs and whether web search is on, on ready; additive)", () => {
+describe("0.41.0 (a home block's needs and platform source; additive)", () => {
   test("version", () => {
-    expect(HARNESS_PROTOCOL_VERSION).toBe("0.40.0");
-    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.40.0");
+    expect(HARNESS_PROTOCOL_VERSION).toBe("0.41.0");
+    expect(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version).toBe("0.41.0");
   });
+
+  test("a block not run for a need, a trust offer's sources and describe_hop's view survive the wire; an older serve sends none", () => {
+    const capability: ServerCapability = "home_needs";
+    const need: HomeBlockNeed = { kind: "binary", name: "mlpal", state: "absent", setup: "pip install mlpal-cli, then: mlpal login" };
+    const block: HomeBlock = { id: "hops", title: "Your HOPs", kind: "kpis", as_of: "2026-12-15T10:00:00Z", stale: false, needs: [need], display: { v: 1, block_id: "hops", revision: 1, op: "snapshot", level: "text", fallback: { text: homeNeedSentence(need) }, source: { by: "host", origin: "home" }, title: "Your HOPs", status: "fallback_only" } as HomeBlock["display"] };
+    const view: HomeView = { hop: "mlpal@0.2.13", starters: [], blocks: [], scripts: "not_trusted", trustable: true, sources: ["usage"] };
+    const older: HomeBlock = { id: "hops", title: "Your HOPs", as_of: null, stale: false, display: null };
+    // @ts-expect-error a need is a binary, an MCP server or a platform source
+    const odd: HomeBlockNeed = { kind: "secret", name: "x", state: "absent" };
+    // @ts-expect-error a source is one of the engine's own (HOME_SOURCES)
+    const anywhere: HomeView = { hop: "x@1", starters: [], blocks: [], sources: ["https://example.com"] };
+    const back = JSON.parse(JSON.stringify({ block, view, older })) as { block: HomeBlock; view: HomeView; older: HomeBlock };
+    expect(back).toEqual({ block, view, older });
+    expect([capability, back.older.needs, odd.kind, anywhere.hop]).toEqual(["home_needs", undefined, "secret", "x@1"]);
+  });
+
+  test("every need has one plain sentence, and a platform one names what is read", () => {
+    const sentences = HOME_NEED_STATES.flatMap((state) => HOME_NEED_KINDS.map((kind) => homeNeedSentence({ kind, name: kind === "platform" ? "usage" : "mlpal", state })));
+    for (const s of sentences) expect(s).toMatch(/^[A-Z][^\n\t]{10,240}[.]$/);
+    expect(homeNeedSentence({ kind: "platform", name: "usage", state: "not_admitted" })).toContain(HOME_SOURCES.usage.what);
+    expect(homeNeedSentence({ kind: "binary", name: "mlpal", state: "unchecked" })).toBe("Needs mlpal, which could not be checked just now.");
+    expect(HOME_SOURCE_NAMES).toEqual(["usage"]);
+    expect(HOME_NEED_REF.test("binary:mlpal")).toBe(true);
+    expect(["secret:x", "binary:", "mcp:a b", "binary:-x"].some((r) => HOME_NEED_REF.test(r))).toBe(false);
+  });
+});
+
+describe("0.40.0 (where the engine runs and whether web search is on, on ready; additive)", () => {
 
   test("a local serve names this computer and says web search is off and why; an older serve sends neither", () => {
     const capabilities: ServerCapability[] = ["machine", "web_search_state"];
