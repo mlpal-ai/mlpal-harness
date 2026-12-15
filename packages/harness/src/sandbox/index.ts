@@ -162,6 +162,13 @@ export function localSandboxSupported(platform: NodeJS.Platform = process.platfo
   return platform === "darwin" || platform === "linux";
 }
 
+/** Whether createSandbox would confine commands here, with none of its side effects (no proxy, no scrub): the probe a
+ *  host decides its default mode by (local-first 0.11), as createSandbox decides `available`. */
+export function localSandboxStarts(platform: NodeJS.Platform = process.platform, bwrapPath: string | null = Bun.which("bwrap"), probe: (bwrap: string) => { ok: boolean } = probeBwrap): boolean {
+  if (platform === "darwin") return existsSync(SANDBOX_EXEC);
+  return platform === "linux" && bwrapPath !== null && probe(bwrapPath).ok;
+}
+
 const platformName = (platform: NodeJS.Platform): string => (platform === "win32" ? "Windows" : platform);
 
 export function createSandbox(spec: SandboxSpec, opts: CreateSandboxOptions = {}): Sandbox {

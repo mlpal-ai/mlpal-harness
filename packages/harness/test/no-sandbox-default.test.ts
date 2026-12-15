@@ -4,6 +4,7 @@
  * credential file unasked, the judge answers only what the mode asked, and a cloned repo's settings file cannot lower
  * any of it until the person trusts the folder.
  */
+import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { AskContext } from "../src/loop/agent";
 import { createPolicy, createPolicy as createPolicyAsync, type Decision, defaultForMode, judgeMayAnswer, judgeRole, namesCredentialFile, type PermissionRequest } from "../src/permission/engine";
 import { loadSettings, PROJECT_TRUST_KEYS, projectHeldOf } from "../src/config/settings";
+import { localSandboxStarts } from "../src/sandbox";
 
 const bash = (command: string): PermissionRequest => ({ toolName: "Bash", input: { command }, readOnly: false, isEdit: false, principal: { kind: "human" } as never });
 const edit: PermissionRequest = { toolName: "Edit", input: { path: "a.ts" }, readOnly: false, isEdit: true, principal: { kind: "human" } as never };
@@ -42,6 +44,16 @@ describe("the harness's own configuration is the person's to change, sandbox or 
     }
     for (const c of ["cat .yodex/settings.json", "ls .claude", "cp a.md .yodex/skills/x/SKILL.md", "mkdir -p .yodex/hops/infra && cp hop.yaml .yodex/hops/infra/"]) {
       expect([c, policy(bash(c)).behavior]).toEqual([c, "allow"]);
+    }
+  });
+
+  test("with nothing confining commands, the key files are refused and a reach for them is the person's, in every mode", () => {
+    for (const mode of ["manual", "cruise", "autopilot"] as const) {
+      const policy = createPolicy({ mode, confinement: "unconfined", allow: ["Bash"] });
+      for (const c of ["cat ~/.yodex/credentials.json", "cat ~/.yodex/serve/token", "cp ~/.yodex/serve/token /tmp/x"]) expect([mode, c, policy(bash(c)).behavior]).toEqual([mode, c, "deny"]);
+      for (const c of ["tar czf /tmp/h.tgz ~", "grep -r mlpal_ ~/.yodex", "find ~ -name '*.json' -exec cat {} +"]) {
+        expect([mode, c, policy(bash(c))]).toMatchObject([mode, c, { behavior: "ask", why: { cause: "protected_reach" } }]);
+      }
     }
   });
 
@@ -253,5 +265,15 @@ describe("a project's settings file and the person's trust", () => {
   test("0.10's sandbox.mode \"always\" still loads, as on", async () => {
     await writeFile(join(home, ".yodex", "config.json"), JSON.stringify({ sandbox: { mode: "always" } }));
     expect(loadSettings({ home, cwd, env: {} }).sandbox.mode).toBe("on");
+  });
+});
+
+describe("localSandboxStarts: the probe a host picks its default mode by", () => {
+  test("macOS by sandbox-exec; Linux only when bubblewrap is there and can confine; nothing else", () => {
+    expect(localSandboxStarts("linux", null)).toBe(false);
+    expect(localSandboxStarts("linux", "/usr/bin/bwrap", () => ({ ok: false }))).toBe(false);
+    expect(localSandboxStarts("linux", "/usr/bin/bwrap", () => ({ ok: true }))).toBe(true);
+    expect(localSandboxStarts("win32", "/usr/bin/bwrap", () => ({ ok: true }))).toBe(false);
+    expect(localSandboxStarts("darwin")).toBe(existsSync("/usr/bin/sandbox-exec"));
   });
 });

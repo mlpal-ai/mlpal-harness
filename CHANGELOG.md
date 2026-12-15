@@ -17,8 +17,17 @@ For yodex 0.11.0's no-sandbox default on a person's own computer (the founder's 
 - Cruise's read-only allowance excludes a command that names a DEFAULT_UNREADABLE credential file
   (`namesCredentialFile`).
 - `sandbox.mode` is `auto | on | off`; `always` is read as `on`.
-- `PROJECT_TRUST_KEYS`: a project `.yodex/settings.json`'s security-relevant keys are held unless
-  `SettingsInputs.projectTrusted(sig)` accepts the held part's hash; `settings.projectHeld` names them.
+- `PROJECT_TRUST_KEYS` (mode, profile, sandbox, allow rules, judge, status line and verify commands, LSP servers): held
+  unless `SettingsInputs.projectTrusted(sig)` accepts the held part's hash; `settings.projectHeld` names them.
+  `PROJECT_NEVER_KEYS` (auth, gateway, platform, sessionStore, memory.graphUrl, telemetry push, endpoint and headers):
+  never read from a project file when the host passes `projectTrusted`, trusted or not; `settings.projectRefused`
+  names them. A host that passes no `projectTrusted` (hosted, a workspace pod) reads the file whole, as before.
+- The harness's own configuration (`.yodex/`, `.claude/` outside the hops, skills, agents, commands and output-styles
+  trees, `.mcp.json`), written by an edit tool, a redirect or a non-read-only command's operand, and `yodex trust` /
+  `hooks approve` / `plugin approve` run as a command: a `protected_reach` ask in every mode but recon (which refuses),
+  so person-only (`protectedConfigWrite`, `protectedConfigCommand`).
+- `localSandboxStarts(platform?, bwrap?, probe?)`: whether `createSandbox` would confine here, with none of its side
+  effects; a host picks its default mode by it.
 - Windows' sandbox line reads "none on Windows, so commands run as you".
 
 ### Protocol 0.40.0: where the engine runs and whether web search is on, on `ready` (additive, 2026-12-14)
