@@ -105,6 +105,105 @@ export function stopCommand(child: ChildProcess, h: ProcessHost = systemHost): v
   else child.kill("SIGKILL");
 }
 
+/**
+ * The engine's stand-in for after it is gone. Its exit path ends the commands it started (BackgroundTasks.killAll), but
+ * nothing in-process runs after a SIGKILL or the OOM killer, and a command in its own process group is out of reach of
+ * whatever ends the engine's group (Ctrl-C, a desktop app's group kill): it ran on with no one left to stop it. So one
+ * small shell per engine, in a group of its own so that whatever ends the engine's group does not end it first, reads a
+ * register on its stdin: "+ <id>" when such a command starts, "- <id>" when it exits. Only this process holds the write
+ * end, and never closes it; the system closes it when this process ends, however it ends, and the shell then stops what
+ * is still registered: POSIX TERM to each group and KILL `REAP_GRACE_S` later; Windows `taskkill /T /F` and the marked
+ * Git Bash processes, as killTree does (no job object holds a command there under a terminal's `npx yodex`).
+ *
+ * It acts within milliseconds of the death, while each id still names the command's group (POSIX does not reuse a
+ * group's id while any member lives), so no record outlives the engine and no start time needs checking, as a record
+ * on disk swept at the next start would. A command meant to outlive the engine (`outlives`) is never registered, nor,
+ * on POSIX, a `plain` one, which stays in the engine's group and goes with it.
+ */
+const REAP_GRACE_S = 2;
+const REAP_REGISTER = `live=" "
+while read -r op id; do
+  case $op in
+    +) live="$live$id " ;;
+    -) case $live in *" $id "*) live="\${live%% $id *} \${live#* $id }" ;; esac ;;
+  esac
+done
+[ "$live" = " " ] && exit 0
+`;
+// dash's kill takes a group only as `-s SIG -- -id` (measured: `kill -TERM -- -id` is "Illegal number")
+const REAP_POSIX = `${REAP_REGISTER}for g in $live; do kill -s TERM -- "-$g" 2>/dev/null; done
+sleep ${REAP_GRACE_S}
+for g in $live; do kill -s KILL -- "-$g" 2>/dev/null; done
+exit 0`;
+/** Each id is `<pid>:<mark>`; $1 is taskkill's full path. */
+const REAP_WIN32 = `${REAP_REGISTER}for e in $live; do
+  "$1" /PID "\${e%%:*}" /T /F >/dev/null 2>&1
+  m=\${e#*:}
+  for d in /proc/[0-9]*; do grep -qxz "${TREE_MARK}=$m" "$d/environ" 2>/dev/null && kill -9 "\${d#/proc/}" 2>/dev/null; done
+done
+exit 0`;
+
+/** The ids the reaper holds, so a reaper started again (the first one was ended) is given them all. */
+const reaped = new Set<string>();
+type Reaper = { write(line: string): void };
+let reaper: Reaper | null | undefined;
+
+function reaperWrite(line: string): void {
+  // a reaper started now is given the whole register, this change included
+  if (reaper === undefined) reaper = startReaper();
+  else reaper?.write(line);
+}
+
+/** Bun's own spawn: its pipe takes a write at once (flush), where node:child_process's queues it for a later turn of
+ *  the event loop, so a SIGKILL in between would leave the command unregistered (measured with a kill right after the
+ *  spawn: leaked in two of three tries). */
+function startReaper(): Reaper | null {
+  const win = process.platform === "win32";
+  const shell = win ? systemHost.gitBash() : "/bin/sh";
+  if (shell === null) return null;
+  let proc: Bun.Subprocess<"pipe", "ignore", "ignore">;
+  try {
+    proc = Bun.spawn([shell, "-c", win ? REAP_WIN32 : REAP_POSIX, "yodex-reaper", ...(win ? [taskkillPath(process.env).replaceAll("\\", "/")] : [])], {
+      stdin: "pipe",
+      stdout: "ignore",
+      stderr: "ignore",
+      detached: true,
+      windowsHide: true,
+      // Git Bash would rewrite taskkill's /PID, /T and /F as paths
+      ...(win ? { env: { ...process.env, MSYS2_ARG_CONV_EXCL: "*" } } : { cwd: "/" }),
+    });
+  } catch {
+    return null;
+  }
+  const self: Reaper = {
+    write(line) {
+      try {
+        proc.stdin.write(line);
+        void proc.stdin.flush();
+      } catch {
+        // ended; its exit below starts the next one at the next change
+      }
+    },
+  };
+  void proc.exited.then(() => {
+    if (reaper === self) reaper = undefined;
+  });
+  proc.unref();
+  proc.stdin.unref();
+  for (const id of reaped) self.write(`+ ${id}\n`);
+  return self;
+}
+
+function reap(id: string): void {
+  reaped.add(id);
+  reaperWrite(`+ ${id}\n`);
+}
+
+function unreap(id: string): void {
+  if (!reaped.delete(id)) return;
+  reaperWrite(`- ${id}\n`);
+}
+
 /** How a spawned command relates to the engine: `plain` dies with it; `ownGroup` is stopped whole by `killTree`;
  *  `outlives` keeps running after the engine exits (a durable monitor) and is stopped whole too. */
 export type SpawnTie = "plain" | "ownGroup" | "outlives";
@@ -125,7 +224,7 @@ export function spawnTree(argv: readonly string[], options: SpawnOptionsWithoutS
 export function spawnTree(argv: readonly string[], options: SpawnOptions, tie: SpawnTie, platform?: NodeJS.Platform): ChildProcess;
 export function spawnTree(argv: readonly string[], options: SpawnOptions, tie: SpawnTie, platform: NodeJS.Platform = process.platform): ChildProcess {
   const opts = { ...options, ...treeSpawnOptions(tie, platform) };
-  if (platform !== "win32") return spawn(argv[0]!, argv.slice(1), opts);
+  if (platform !== "win32") return reaping(spawn(argv[0]!, argv.slice(1), opts), tie);
   const mark = randomUUID();
   const child = spawn(argv[0]!, argv.slice(1), { ...opts, env: { ...(options.env ?? process.env), [TREE_MARK]: mark } });
   const pid = child.pid;
@@ -133,5 +232,16 @@ export function spawnTree(argv: readonly string[], options: SpawnOptions, tie: S
     marks.set(pid, mark);
     child.once("exit", () => setImmediate(() => marks.delete(pid)));
   }
+  return reaping(child, tie, mark);
+}
+
+/** Registers `child` with the reaper until it exits, when the engine's death would otherwise leave it running. */
+function reaping<C extends ChildProcess>(child: C, tie: SpawnTie, mark?: string): C {
+  const pid = child.pid;
+  const win = process.platform === "win32";
+  if (pid === undefined || tie === "outlives" || (!win && tie === "plain")) return child;
+  const id = win ? `${pid}:${mark ?? ""}` : String(pid);
+  reap(id);
+  child.once("exit", () => unreap(id));
   return child;
 }

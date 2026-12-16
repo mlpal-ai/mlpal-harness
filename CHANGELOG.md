@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### A command outlives no engine killed outright (2026-12-15)
+
+- The reaper (`tools/process-tree.ts`): one small shell per engine, in a process group of its own, holding a register
+  on its stdin of the commands the engine started in their own groups (`ownGroup`; on Windows every command but an
+  `outlives` one) and has not seen exit. The system closes that pipe when the engine ends, SIGKILL and the OOM killer
+  included, and the shell then ends what is still registered: POSIX TERM to each group, KILL 2 s later; Windows
+  `taskkill /T /F` and the command's marked Git Bash processes. Before, nothing ended them: the engine's exit path
+  never ran, and their own groups were out of reach of whatever ended the engine's (Ctrl-C, a desktop app's group
+  kill). Started on the first such command, through Bun's spawn, whose write lands before the next statement (with
+  node's spawn a kill right after the spawn left the command unregistered in two of three tries). An `outlives`
+  command (a durable monitor) is never registered.
+
 ### Protocol 0.42.0: a person's own HOPs on their own computer; the serve's chosen default model; a reviewed ask's words (2026-12-15)
 
 - Capability `hops_mine` (hops-mine.ts), offered by a serve on a person's own computer only: `list_mine_hops` →

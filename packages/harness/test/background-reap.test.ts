@@ -29,7 +29,7 @@ describe("background task reaping", () => {
     expect(await settle(() => !alive(t.pid!))).toBe(true);
   });
 
-  test("a SIGTERM that goes through process exit reaps the group; an unhandled one would not", async () => {
+  test("the group is reaped however the host ends: a SIGTERM through exit, one unhandled, or a SIGKILL", async () => {
     const dir = mkdtempSync(join(tmpdir(), "yodex-reap-"));
     const script = join(dir, "host.ts");
     writeFileSync(
@@ -40,13 +40,13 @@ describe("background task reaping", () => {
        console.log(JSON.stringify({ pid: t.pid }));
        setInterval(() => {}, 1000);`,
     );
-    const run = async (mode: "handled" | "unhandled") => {
+    const run = async (mode: "handled" | "unhandled", signal: "SIGTERM" | "SIGKILL" = "SIGTERM") => {
       const child = Bun.spawn(["bun", script, mode], { stdout: "pipe", stderr: "inherit" });
       const reader = child.stdout.getReader();
       const { value } = await reader.read();
       const { pid } = JSON.parse(new TextDecoder().decode(value!).trim()) as { pid: number };
       expect(alive(pid)).toBe(true);
-      child.kill("SIGTERM");
+      child.kill(signal);
       await child.exited;
       const gone = await settle(() => !alive(pid), 2500);
       if (!gone) {
@@ -59,6 +59,8 @@ describe("background task reaping", () => {
       return gone;
     };
     expect(await run("handled")).toBe(true);
-    expect(await run("unhandled")).toBe(false); // the bug the serve's signal handlers fix
+    // nothing in-process runs here: the reaper (process-tree.ts) ends the group
+    expect(await run("unhandled")).toBe(true);
+    expect(await run("unhandled", "SIGKILL")).toBe(true);
   }, 20000);
 });
