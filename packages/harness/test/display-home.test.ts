@@ -304,6 +304,100 @@ describe("HomeResolver", () => {
     expect(again.list.every((b) => b.display?.revision === 2)).toBe(true);
   });
 
+  describe("a cold first run (Mac S6, 16 Dec: a new CLI copy's first panel hit its 8 s limit and stayed failed)", () => {
+    const slow = (error: "timeout" | "exit_nonzero" | "denied", ms: number): ScriptOutcome => ({ ok: false, error, detail: error, ms, stderrBytes: 0, stderrTail: "" });
+    const one = (run: HomeScriptRunner, logger?: Logger) => new HomeResolver({ scripts: "run", hop: { ...HOP, ui: { starters: [], home: { blocks: [block("hops")] } } }, run, cacheDir: cache, now, ...(logger ? { logger } : {}) });
+
+    test("a first run that fails slowly runs once more at once, and the page hears the second run's block", async () => {
+      let n = 0;
+      const run = tableRunner({ hops: () => (++n === 1 ? slow("exit_nonzero", 8_300) : ok(output("hops"))) });
+      const log = new CapturingLogger();
+      const u = updates(1);
+      one(run, log).get(u.push);
+      const got = (await u.done)[0]!;
+      expect(got.error).toBeUndefined();
+      expect(got.display?.level).toBe("block");
+      expect(run.calls.get("hops")).toBe(2);
+      expect(log.lines.some((l) => l.msg === "home.block.first_run_again" && l.fields?.ms === 8_300)).toBe(true);
+    });
+
+    test("bounded: a script that always hangs runs twice on the first look, then only as any block does", async () => {
+      const run = tableRunner({ hops: () => slow("timeout", 10_000) });
+      const r = one(run);
+      const u = updates(1);
+      r.get(u.push);
+      expect((await u.done)[0]!.error).toBe("timeout");
+      expect(run.calls.get("hops")).toBe(2);
+      clock += 61_000;
+      const again = updates(1);
+      r.get(again.push);
+      await again.done;
+      expect(run.calls.get("hops")).toBe(3);
+    });
+
+    test("a quick failure, or a refusal that is no cold start, is not run again", async () => {
+      for (const outcome of [slow("exit_nonzero", 300), slow("denied", 0)]) {
+        const run = tableRunner({ hops: () => outcome });
+        const u = updates(1);
+        new HomeResolver({ scripts: "run", hop: { ...HOP, ui: { starters: [], home: { blocks: [block("hops")] } } }, run, cacheDir: join(dir, `c-${outcome.ms}`), now }).get(u.push);
+        await u.done;
+        expect(run.calls.get("hops")).toBe(1);
+      }
+    });
+  });
+
+  describe("a person's Try again (get_home.retry, HomeRetry)", () => {
+    test("on a failed block it runs now, inside the 60 s floor; the answer says started and the update follows", async () => {
+      let next: () => ScriptOutcome = () => failed("exit_nonzero");
+      const run = tableRunner({ hops: () => next() });
+      const r = new HomeResolver({ scripts: "run", hop: { ...HOP, ui: { starters: [], home: { blocks: [block("hops")] } } }, run, cacheDir: cache, now });
+      const first = updates(1);
+      r.get(first.push);
+      expect((await first.done)[0]!.error).toBe("exit_nonzero");
+      clock += 5_000;
+      // a get_home without a retry (the page coming back) still waits for the floor
+      let heard = 0;
+      expect(r.get(() => heard++).retry).toBeUndefined();
+      await Bun.sleep(10);
+      expect(heard).toBe(0);
+      next = () => ok(output("hops"));
+      const again = updates(1);
+      expect(r.get(again.push, undefined, { retry: "hops" }).retry).toEqual({ block: "hops", outcome: "started" });
+      const got = (await again.done)[0]!;
+      expect(got.error).toBeUndefined();
+      expect(got.display?.level).toBe("block");
+      expect(run.calls.get("hops")).toBe(2);
+    });
+
+    test("on a block that succeeded inside the floor nothing runs, and the answer says when it will (never silent)", async () => {
+      const run = goodRunner();
+      const r = new HomeResolver({ scripts: "run", hop: HOP, run, cacheDir: cache, now });
+      const u = updates(4);
+      r.get(u.push);
+      await u.done;
+      const at = clock;
+      clock += 20_000;
+      expect(r.get(() => {}, undefined, { retry: "spend" }).retry).toEqual({ block: "spend", outcome: "fresh", next_at: new Date(at + 60_000).toISOString() });
+      await Bun.sleep(10);
+      expect(run.calls.get("spend")).toBe(1);
+    });
+
+    test("a run under way is joined (running); an id the home does not have is unknown; with scripts off, unknown", async () => {
+      const gate = Promise.withResolvers<void>();
+      const run = tableRunner({ hops: async () => (await gate.promise, ok(output("hops"))) });
+      const r = new HomeResolver({ scripts: "run", hop: { ...HOP, ui: { starters: [], home: { blocks: [block("hops")] } } }, run, cacheDir: cache, now });
+      r.get();
+      const u = updates(1);
+      expect(r.get(u.push, undefined, { retry: "hops" }).retry).toEqual({ block: "hops", outcome: "running" });
+      expect(r.get(undefined, undefined, { retry: "nope" }).retry).toEqual({ block: "nope", outcome: "unknown" });
+      gate.resolve();
+      await u.done;
+      expect(run.calls.get("hops")).toBe(1);
+      const off = new HomeResolver({ scripts: "not_trusted", hop: HOP, run, cacheDir: cache, now });
+      expect(off.get(undefined, undefined, { retry: "hops" }).retry).toEqual({ block: "hops", outcome: "unknown" });
+    });
+  });
+
   test("a block older than its refresh is stale until a refresh lands", async () => {
     let fail = false;
     const r = new HomeResolver({ scripts: "run", hop: { ...HOP, ui: { starters: [], home: { blocks: [block("hops", 5)] } } }, run: tableRunner({ hops: () => (fail ? new Promise<ScriptOutcome>(() => {}) : ok(output("hops"))) }), cacheDir: cache, now });

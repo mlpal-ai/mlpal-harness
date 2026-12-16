@@ -13,6 +13,7 @@ import {
   type HomeBlockNeed,
   homeNeedSentence,
   type HomeRefreshError,
+  type HomeRetry,
   type HomeScripts,
   type HomeView,
   type TextDisplay,
@@ -158,6 +159,8 @@ export class HomeResolver {
   private readonly blocks: HopUiBlock[];
   private readonly entries = new Map<string, Entry>();
   private readonly inflight = new Map<string, Run>();
+  /** Blocks whose slow first failure was run again (HOME_LIMITS.slowFirstFailureMs): once per block per resolver. */
+  private readonly ranAgain = new Set<string>();
   private closed = false;
   private readonly slots: HomeSlots;
   private loaded = false;
@@ -176,35 +179,48 @@ export class HomeResolver {
 
   /** The view now, and a refresh of every block whose last attempt is older than 60 s; `onUpdate` hears each block
    *  this call started or joined, once, as its refresh ends. `signal` is the caller's interest (its connection): a run
-   *  every interested caller has left is killed. Without one, the caller's interest never ends. */
-  get(onUpdate?: (block: HomeBlock) => void, signal?: AbortSignal): HomeView {
+   *  every interested caller has left is killed. Without one, the caller's interest never ends. `retry` is a person's
+   *  Try again on one block (HomeRetry): a block whose last run failed runs now whatever its age; the answer says what
+   *  became of it. */
+  get(onUpdate?: (block: HomeBlock) => void, signal?: AbortSignal, opts: { retry?: string } = {}): HomeView {
     const view = this.view();
-    for (const run of this.start(signal)) if (onUpdate) void run.then(onUpdate);
-    return view;
+    const { runs, retry } = this.start(signal, opts.retry);
+    for (const run of runs) if (onUpdate) void run.then(onUpdate);
+    return retry ? { ...view, retry } : view;
   }
 
   /** 0.37.0 (the terminal's `/home`): as `get`, then the view once every refresh it started or joined has ended. */
   async settled(signal?: AbortSignal): Promise<HomeView> {
     const view = this.view();
-    const runs = this.start(signal);
+    const { runs } = this.start(signal);
     if (!runs.length) return view;
     await Promise.all(runs);
     return this.view();
   }
 
-  /** Every block's refresh that is running or due, joined by `signal`'s interest. */
-  private start(signal: AbortSignal | undefined): Promise<HomeBlock>[] {
-    if (this.opts.scripts !== "run" || this.closed || signal?.aborted) return [];
+  /** Every block's refresh that is running or due, joined by `signal`'s interest; with `retry`, that block's too when
+   *  its last run failed, and what became of it. */
+  private start(signal: AbortSignal | undefined, retry?: string): { runs: Promise<HomeBlock>[]; retry?: HomeRetry } {
+    const asked: HomeRetry | undefined = retry === undefined ? undefined : { block: retry, outcome: "unknown" };
+    if (this.opts.scripts !== "run" || this.closed || signal?.aborted) return { runs: [], ...(asked ? { retry: asked } : {}) };
     const runs: Promise<HomeBlock>[] = [];
     for (const b of this.blocks) {
       const e = this.entries.get(b.id)!;
       const due = e.attemptedAt === null || this.now() - e.attemptedAt >= HOME_LIMITS.rerunAfterMs;
-      const run = this.inflight.get(b.id) ?? (due ? this.refresh(b) : undefined);
+      const isAsked = asked?.block === b.id;
+      const failed = e.error !== undefined || e.needs !== undefined;
+      const running = this.inflight.get(b.id);
+      const run = running ?? (due || (isAsked && failed) ? this.refresh(b) : undefined);
+      if (isAsked) {
+        asked.outcome = running ? "running" : run ? "started" : "fresh";
+        if (!run) asked.next_at = new Date((e.attemptedAt ?? this.now()) + HOME_LIMITS.rerunAfterMs).toISOString();
+        this.log.info("home.block.retry", { hop: this.hopLabel, block: b.id, outcome: asked.outcome, failed });
+      }
       if (!run) continue;
       joinRun(run, signal);
       runs.push(run.promise);
     }
-    return runs;
+    return { runs, ...(asked ? { retry: asked } : {}) };
   }
 
   /** The cached view, running nothing. */
@@ -274,8 +290,17 @@ export class HomeResolver {
       this.log.warn("home.block.refresh_failed", { hop: this.hopLabel, block: b.id, error: prepared.error, ms: prepared.ms, stage: "source" });
       return this.fail(b, prepared.error);
     }
-    const ran = await this.opts.run({ block: b.id, ...(b.tool ? { tool: b.tool } : { scriptPath: b.scriptPath }), signal, ...(prepared.stdin !== undefined ? { stdin: prepared.stdin } : {}) });
+    const runOnce = () => this.opts.run({ block: b.id, ...(b.tool ? { tool: b.tool } : { scriptPath: b.scriptPath }), signal, ...(prepared.stdin !== undefined ? { stdin: prepared.stdin } : {}) });
+    let ran = await runOnce();
     this.metrics.histogram("home.script_ms", ran.ms, { hop: this.opts.hop.name });
+    if (attemptedBefore === null && !this.ranAgain.has(b.id) && slowFirstFailure(ran) && !signal.aborted) {
+      this.ranAgain.add(b.id);
+      // HOME_LIMITS.slowFirstFailureMs: once, at once, so the page's first look is not a cold start's failure.
+      this.log.info("home.block.first_run_again", { hop: this.hopLabel, block: b.id, error: ran.ok ? undefined : ran.error, ms: ran.ms });
+      this.metrics.increment("home.refresh", 1, { outcome: "first_run_again" });
+      ran = await runOnce();
+      this.metrics.histogram("home.script_ms", ran.ms, { hop: this.opts.hop.name });
+    }
     if (!ran.ok) {
       if (ran.error === "cancelled") {
         // no one waits for it: nothing is learnt about the block, so the next request runs it again
@@ -382,6 +407,14 @@ export class HomeResolver {
       this.log.warn("home.cache.write_failed", { hop: this.hopLabel, block: id, error: (e as NodeJS.ErrnoException).code ?? "write" });
     }
   }
+}
+
+/** A first run worth one more (HOME_LIMITS.slowFirstFailureMs): it timed out, or the script or tool failed after a
+ *  long time. A refusal that is no cold start (denied, not trusted, no script, cancelled) is not. */
+function slowFirstFailure(ran: Awaited<ReturnType<HomeScriptRunner>>): boolean {
+  if (ran.ok) return false;
+  if (ran.error === "timeout") return true;
+  return (ran.error === "exit_nonzero" || ran.error === "tool_error") && ran.ms >= HOME_LIMITS.slowFirstFailureMs;
 }
 
 /** One refresh of a block, shared by every caller that started or joined it. */

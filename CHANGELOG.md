@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### A home block's cold first run recovers by itself; Try again on a failed block always runs (2026-12-16)
+
+- A block's first run in a resolver that fails slowly (`timeout`, or a non-zero exit or tool error after
+  `HOME_LIMITS.slowFirstFailureMs`, 5 s) runs once more at once, and the page hears the second run's block. Mac S6
+  build 6: a new mlpal CLI copy's first `mlpal` call took past the mlpal HOP's own 8 s limit; the script exited 1, the
+  block stayed failed, and the 60 s floor plus a page that asks only on a person's press left it so. Once per block
+  per resolver (`home.block.first_run_again`, counter `home.refresh{outcome=first_run_again}`), so a script that always
+  hangs costs one extra run; a quick failure or a refusal (denied, not trusted, no script) is not run again.
+- `get_home.retry` (protocol 0.42.0, capability `home_retry`): the block a person pressed Try again on. A block whose
+  last run failed (an error, or needs not met) runs now, inside `HOME_LIMITS.rerunAfterMs`; a successful block keeps
+  the floor; automatic runs keep it too. The view answers `retry: {block, outcome}`: `started`, `running` (joined),
+  `fresh` with `next_at` (when a `get_home` will run it again, for the client to say), or `unknown`. Logged
+  `home.block.retry {block, outcome, failed}`. Before, Try again inside the floor did nothing and said nothing.
+
 ### The command a turn waits on ends with the engine too (2026-12-16)
 
 - The reaper now holds every command but an `outlives` one. A `plain` command (a foreground Bash call, a hook, a

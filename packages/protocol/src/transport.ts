@@ -140,6 +140,7 @@ export type ServerCapability =
   | "incognito" // 0.26.5: run.memory "incognito" starts a session with memory off; SessionSummary.memory
   | "display" // 0.26.8: run.display is honoured: the Show tool is offered and tool_result.display carries what it showed
   | "hop_home" // W3-1: get_home → home, then home_update per block: the HOP's declared starters and home blocks (home.ts)
+  | "home_retry" // 0.42.0 (home.ts HomeRetry): get_home.retry, a person's Try again on one block, answered in home.retry
   | "tools_admin" // tools-admin (T-1, T-3): the owner's MCP servers and plugins (tools-admin.ts); a workspace's own serve only
   | "memory_trace" // W2-K (memory.ts): a memory tool's tool_result carries `memory`, what the call read, kept or forgot
   | "memory_correct" // W2-K (memory.ts): memory_correct / memory_corrections; the serve corrects with its own memory credential
@@ -690,8 +691,9 @@ export type ClientMessage =
   /** yodex/2 (capability "describe_hop"): the view of a HOP, the server's own when unnamed;
    *  `hop` bare or as `name@version` (a version that is not installed is an error). */
   | { type: "describe_hop"; requestId?: string; hop?: string }
-  /** W3-1 (capability "hop_home"): the home of a HOP, the server's own when unnamed (`hop` as on describe_hop). */
-  | { type: "get_home"; requestId: string; hop?: string }
+  /** W3-1 (capability "hop_home"): the home of a HOP, the server's own when unnamed (`hop` as on describe_hop).
+   *  `retry` (capability "home_retry"): the id of the block the person pressed Try again on (home.ts HomeRetry). */
+  | { type: "get_home"; requestId: string; hop?: string; retry?: string }
   /** 0.22.0 (capability "schedules"): the schedules this principal may see; replies `schedules`. */
   | { type: "list_schedules"; requestId: string }
   | { type: "add_schedule"; requestId: string; schedule: ScheduleSpec }

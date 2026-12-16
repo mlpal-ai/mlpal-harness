@@ -32,8 +32,14 @@ export const HOME_LIMITS = {
   refreshMinMinutes: 5,
   refreshMaxMinutes: 24 * 60,
   refreshDefault: "15m",
-  /** A block whose last attempt is younger than this is not run again on `get_home`. */
+  /** A block whose last attempt is younger than this is not run again on `get_home` (WAVE-3 §3: the scripts' CLI calls
+   *  are metered, and a page reloaded in a loop must not become a loop of them). A person's Try again on a block whose
+   *  last run failed is not held by it (HomeRetry). */
   rerunAfterMs: 60_000,
+  /** A block's first run in this process that fails after at least this long (or times out) runs once more at once: a
+   *  cold start (a CLI's first run on a new copy, its credential helper still deciding) is the likely cause, and a
+   *  second run is warm. Once per block per resolver, so a script that always hangs costs one extra run, never a loop. */
+  slowFirstFailureMs: 5_000,
   /** One script's wall time and stdout. */
   scriptTimeoutMs: 10_000,
   scriptOutputBytes: 256 * 1024,
@@ -161,4 +167,21 @@ export interface HomeView extends HomeTrustOffer {
   /** 0.41.0 (home-needs.ts): with `trustable`, the platform data the HOP's home reads with the person's sign-in, by
    *  name (HOME_SOURCES says each in words), so the offer says it before the person trusts; absent when it reads none. */
   sources?: HomeSourceName[];
+  /** 0.42.0 (capability `home_retry`): what became of `get_home.retry`; absent when the request named no block. */
+  retry?: HomeRetry;
+}
+
+/**
+ * A person's Try again on one block (`get_home.retry`), answered with the view:
+ * - `started`: it runs now; its `home_update` follows. A block whose last run failed (an error, or needs not met) always
+ *   starts, whatever HOME_LIMITS.rerunAfterMs says; a block that is due starts as on any `get_home`;
+ * - `running`: a run already under way is joined; its `home_update` follows;
+ * - `fresh`: its last run succeeded less than HOME_LIMITS.rerunAfterMs ago, so nothing runs; `next_at` (ISO 8601) is
+ *   when a `get_home` would run it again, for the client to say;
+ * - `unknown`: no block of that id on this home (scripts off, or the home changed).
+ */
+export interface HomeRetry {
+  block: string;
+  outcome: "started" | "running" | "fresh" | "unknown";
+  next_at?: string;
 }
