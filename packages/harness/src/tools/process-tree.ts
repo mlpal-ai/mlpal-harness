@@ -110,15 +110,19 @@ export function stopCommand(child: ChildProcess, h: ProcessHost = systemHost): v
  * nothing in-process runs after a SIGKILL or the OOM killer, and a command in its own process group is out of reach of
  * whatever ends the engine's group (Ctrl-C, a desktop app's group kill): it ran on with no one left to stop it. So one
  * small shell per engine, in a group of its own so that whatever ends the engine's group does not end it first, reads a
- * register on its stdin: "+ <id>" when such a command starts, "- <id>" when it exits. Only this process holds the write
- * end, and never closes it; the system closes it when this process ends, however it ends, and the shell then stops what
- * is still registered: POSIX TERM to each group and KILL `REAP_GRACE_S` later; Windows `taskkill /T /F` and the marked
- * Git Bash processes, as killTree does (no job object holds a command there under a terminal's `npx yodex`).
+ * register on its stdin: "+ <id>" when a command starts, "- <id>" when it exits. Only this process holds the write end,
+ * and never closes it; the system closes it when this process ends, however it ends, and the shell then stops what is
+ * still registered, TERM first and KILL `REAP_GRACE_S` later: on POSIX a command in its own group (`g<pgid>`) by its
+ * group, and a `plain` one (`p<pid>`: a foreground Bash call, kept in the engine's group so Ctrl-C and a prompt on
+ * /dev/tty reach it as in a shell) with every process under it, read from `ps` at that moment; on Windows `taskkill /T
+ * /F` and the marked Git Bash processes, as killTree does (no job object holds a command under a terminal's `npx yodex`).
+ * A plain command needs it as much: whatever ends only the engine (SIGKILL, the OOM killer) leaves it running, and the
+ * engine's exit path ends background work only.
  *
- * It acts within milliseconds of the death, while each id still names the command's group (POSIX does not reuse a
- * group's id while any member lives), so no record outlives the engine and no start time needs checking, as a record
- * on disk swept at the next start would. A command meant to outlive the engine (`outlives`) is never registered, nor,
- * on POSIX, a `plain` one, which stays in the engine's group and goes with it.
+ * It acts within milliseconds of the death, while each id still names the command (POSIX does not reuse a group's id
+ * while any member lives, nor a pid before its parent has reaped it), so no record outlives the engine and no start time
+ * needs checking, as a record on disk swept at the next start would. A command meant to outlive the engine (`outlives`)
+ * is never registered.
  */
 const REAP_GRACE_S = 2;
 const REAP_REGISTER = `live=" "
@@ -130,10 +134,17 @@ while read -r op id; do
 done
 [ "$live" = " " ] && exit 0
 `;
-// dash's kill takes a group only as `-s SIG -- -id` (measured: `kill -TERM -- -id` is "Illegal number")
-const REAP_POSIX = `${REAP_REGISTER}for g in $live; do kill -s TERM -- "-$g" 2>/dev/null; done
+// dash's kill takes a group only as `-s SIG -- -id` (measured: `kill -TERM -- -id` is "Illegal number"). A plain
+// command's tree is read once, before the TERM: a process the TERM ends takes its children's parent link with it.
+const REAP_POSIX = `${REAP_REGISTER}snap=$(ps -A -o pid= -o ppid= 2>/dev/null)
+tree() { echo "$1"; for c in $(printf '%s\n' "$snap" | awk -v p="$1" '$2 == p { print $1 }'); do tree "$c"; done; }
+groups=""; pids=""
+for e in $live; do case $e in g*) groups="$groups \${e#g}" ;; p*) pids="$pids $(tree "\${e#p}")" ;; esac; done
+for g in $groups; do kill -s TERM -- "-$g" 2>/dev/null; done
+[ -n "$pids" ] && kill -s TERM $pids 2>/dev/null
 sleep ${REAP_GRACE_S}
-for g in $live; do kill -s KILL -- "-$g" 2>/dev/null; done
+for g in $groups; do kill -s KILL -- "-$g" 2>/dev/null; done
+[ -n "$pids" ] && kill -s KILL $pids 2>/dev/null
 exit 0`;
 /** Each id is `<pid>:<mark>`; $1 is taskkill's full path. */
 const REAP_WIN32 = `${REAP_REGISTER}for e in $live; do
@@ -239,8 +250,8 @@ export function spawnTree(argv: readonly string[], options: SpawnOptions, tie: S
 function reaping<C extends ChildProcess>(child: C, tie: SpawnTie, mark?: string): C {
   const pid = child.pid;
   const win = process.platform === "win32";
-  if (pid === undefined || tie === "outlives" || (!win && tie === "plain")) return child;
-  const id = win ? `${pid}:${mark ?? ""}` : String(pid);
+  if (pid === undefined || tie === "outlives") return child;
+  const id = win ? `${pid}:${mark ?? ""}` : `${tie === "plain" ? "p" : "g"}${pid}`;
   reap(id);
   child.once("exit", () => unreap(id));
   return child;

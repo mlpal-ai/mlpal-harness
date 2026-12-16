@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### The command a turn waits on ends with the engine too (2026-12-16)
+
+- The reaper now holds every command but an `outlives` one. A `plain` command (a foreground Bash call, a hook, a
+  verifier outside a sandbox) stays in the engine's process group, so Ctrl-C and a prompt on /dev/tty reach it as in a
+  shell, and is registered by pid (`p<pid>`; own-group ones are `g<pgid>`); when the engine ends, the reaper reads the
+  process table once and ends the command with everything under it, TERM then KILL 2 s later. Before, a foreground
+  command survived an engine SIGKILLed, SIGTERMed or stopped by its stdin closing: nothing ended it but the engine's
+  group being ended whole. Windows already registered every command.
+
 ### A command outlives no engine killed outright (2026-12-15)
 
 - The reaper (`tools/process-tree.ts`): one small shell per engine, in a process group of its own, holding a register
