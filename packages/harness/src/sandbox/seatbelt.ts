@@ -65,6 +65,10 @@ export function seatbeltProfile(spec: SandboxSpec): string {
     case "all":
       break;
   }
+  // A file-read deny does not stop connect(2) to a unix socket under the path (probed on macOS): an unreadable path's
+  // sockets are refused too, after the network modes' unix-socket allows so this wins (one-signin review H2: the CLI
+  // helper's socket under ~/.yodex/run hands out a session for the whole account).
+  for (const u of spec.filesystem.unreadable) lines.push(`(deny network-outbound (remote unix-socket (subpath ${lit(u)})))`);
   // Last, so they win over every allow above (SBPL: the last matching rule decides). Seatbelt filters a remote address
   // only as `*` or `localhost`, so only a loopback endpoint can be refused here; a remote one is refused by the
   // allowlist mode (loopback only, and the proxy refuses it by name) or not at all (`unenforcedDeny`).

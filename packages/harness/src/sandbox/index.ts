@@ -59,7 +59,17 @@ export interface CreateSandboxOptions {
   onDeniedHost?: (host: string) => void;
   /** Called with what the sandbox took back (R22d, R22g) whenever a check finds something: the host's log line. */
   onReverted?: (removed: string[]) => void;
+  /**
+   * The mlpal CLI's credential helper settings (`CREDENTIAL_HELPER_ENV`) in a confined command's environment.
+   * `withhold` (default): dropped, so a command the sandbox exists to contain is not pointed at a helper that hands out
+   * a session for the whole account (one-signin review H2); its `mlpal` uses its own login. `pass`: kept, for a host
+   * whose helper is built for its commands (a workspace pod's credential broker, f850816).
+   */
+  credentialHelper?: "withhold" | "pass";
 }
+
+/** The variables that point a command at the mlpal CLI's credential helper (mlpal-cli `core/credential_helper.py`). */
+export const CREDENTIAL_HELPER_ENV = ["MLPAL_CREDENTIAL_HELPER", "MLPAL_CREDENTIAL_HELPER_UID", "MLPAL_CREDENTIAL_HELPER_TOKEN"] as const;
 
 /** Run one trivial command under bubblewrap with the namespaces the real wrap needs. A kernel or
  *  policy that forbids them fails here, once, instead of on every Bash call of the run. */
@@ -180,6 +190,7 @@ export function createSandbox(spec: SandboxSpec, opts: CreateSandboxOptions = {}
   let proxy: AllowlistProxy | undefined;
   if (spec.network.mode === "allowlist") proxy = startAllowlistProxy(spec.network.allow, { deny: spec.network.deny, ...(opts.onDeniedHost ? { onDeny: opts.onDeniedHost } : {}) });
   const env = { ...scrub.env, ...(proxy ? proxyEnv(proxy) : {}) };
+  if ((opts.credentialHelper ?? "withhold") === "withhold") for (const name of CREDENTIAL_HELPER_ENV) delete env[name];
 
   let wrap: (argv: string[]) => string[] = (argv) => argv;
   let confined: "seatbelt" | "bwrap" | null = null;

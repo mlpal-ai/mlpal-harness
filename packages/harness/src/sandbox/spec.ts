@@ -54,7 +54,7 @@ export interface SandboxSpec {
     mode: FilesystemMode;
     /** Absolute writable roots (workspace roots + scratch + caches + allowWrite). Empty when readOnly. */
     writable: string[];
-    /** Absolute paths (dirs or files) the process may not read. */
+    /** Absolute paths (dirs or files) the process may not read, nor connect to a unix socket under. */
     unreadable: string[];
     /** Absolute paths under the writable roots that stay read-only (ruling R22, `PROTECTED_IN_ROOT`). Empty when
      *  readOnly. */
@@ -102,6 +102,9 @@ export const DEFAULT_UNREADABLE = [
   // A person's local `yodex serve --ui` token, kept for `yodex attach` (yodex serve-token.ts): with it a command could
   // open serve's terminal, an unconfined shell, or write through its file routes.
   "~/.yodex/serve",
+  // The engine's sockets for the mlpal CLI's credential helper (yodex cli-helper.ts; one-signin review H2): a command
+  // that reaches one gets a session for the person's whole MLPal account.
+  "~/.yodex/run",
   "~/.ssh/id_rsa",
   "~/.ssh/id_ed25519",
   "~/.ssh/id_ecdsa",
@@ -395,6 +398,9 @@ export function resolveSandboxSpec(
     logger?: Pick<Logger, "warn">;
     hasSafetyBlock?: boolean;
     hostNetwork?: HostNetwork;
+    /** Absolute paths the host keeps from every command whatever the HOP's `allowRead` says (yodex: the CLI helper's
+     *  socket directories, one-signin review H2). */
+    hostUnreadable?: string[];
   },
 ): SandboxSpec {
   if (opts.realHome != null && !isAbsolute(opts.realHome)) throw new TypeError(`realHome must be an absolute path, got ${JSON.stringify(opts.realHome)}`);
@@ -411,7 +417,7 @@ export function resolveSandboxSpec(
   const fs = policy?.filesystem ?? {};
   const mode: FilesystemMode = fs.mode ?? "workspace";
   const allowRead = new Set((fs.allowRead ?? []).map(ex));
-  const unreadable = once(() => uniq([...DEFAULT_UNREADABLE.flatMap(denied).filter((p) => !allowRead.has(p)), ...(fs.denyRead ?? []).flatMap(denied)]));
+  const unreadable = once(() => uniq([...DEFAULT_UNREADABLE.flatMap(denied).filter((p) => !allowRead.has(p)), ...(fs.denyRead ?? []).flatMap(denied), ...(opts.hostUnreadable ?? [])]));
   const writable =
     mode === "readOnly"
       ? uniq([...SCRATCH_DIRS, ...(opts.scratch ?? []).map(ex)])
