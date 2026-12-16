@@ -688,6 +688,16 @@ describe("0.42.0 (a person's own HOPs on their own computer; the serve's chosen 
     const back = JSON.parse(JSON.stringify([chosen, plain])) as ServerMessage[];
     expect(back.map((m) => (m.type === "ready" ? m.defaultModel : null))).toEqual(["gpt-6-luna", undefined]);
   });
+
+  test("a serve with a quick review names the modes it reviews in; one without, or an older one, names none", () => {
+    const reviewed = { type: "ready", protocol: "yodex/2", reviewedModes: ["cruise", "autopilot"] } satisfies ServerMessage;
+    const plain = { type: "ready", protocol: "yodex/2" } satisfies ServerMessage;
+    // @ts-expect-error a mode is one of the four
+    const odd = { type: "ready", protocol: "yodex/2", reviewedModes: ["yolo"] } satisfies ServerMessage;
+    const back = JSON.parse(JSON.stringify([reviewed, plain])) as ServerMessage[];
+    expect(back.map((m) => (m.type === "ready" ? m.reviewedModes : null))).toEqual([["cruise", "autopilot"], undefined]);
+    expect(odd.type).toBe("ready");
+  });
 });
 
 describe("0.41.0 (a home block's needs and platform source; additive)", () => {

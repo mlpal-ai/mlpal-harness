@@ -12,6 +12,9 @@
 - `ready.defaultModel` (additive): the model a run that names none runs on, sent when the person started the serve on
   one (`yodex serve --model`). A client names it as the default ahead of the HOP's declared model when the HOP's list
   carries it. Absent: the client keeps its own rule.
+- `ready.reviewedModes` (additive): the modes in which the serve's quick review runs commands a mode would otherwise
+  ask about (cruise where a judge is on; autopilot too where nothing confines the run), so a client's mode words can
+  say so. Absent: no review, or an older serve.
 - `reviewedWhy(why, verdict, reason)`: a mode's ask that the host's quick review (the permission judge) would not
   clear, objected or unsure, in the words of a mode with a review in front of it, with `why.judge` its reason.
   `modeWhy`'s sentence stays the mode's without a review. `AskWhy.judge` now covers an unsure verdict too.

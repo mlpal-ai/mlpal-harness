@@ -755,6 +755,11 @@ export type ServerMessage =
        *  list carries it, so a run started from the page is not put on another model than the one they chose.
        *  Absent: the client keeps its own rule. */
       defaultModel?: string;
+      /** 0.42.0: the modes in which this serve's quick review (the permission judge) runs a command the mode would
+       *  otherwise ask about, asking the person only when it objects or is unsure: cruise wherever a judge is on, and
+       *  autopilot too where nothing confines the run (no sandbox). A client says so in its mode words. Absent: no
+       *  review, or an older serve; the modes ask as their own words say. */
+      reviewedModes?: Array<"recon" | "manual" | "cruise" | "autopilot">;
     }
   /** `childSessionId` (capability "subagents"): `event` belongs to that sub-agent of `sessionId`
    *  and rides the parent's connection while the child runs. */
