@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { extname } from "node:path";
-import { HOME_LIMITS, SYSTEM, type HomeRefreshError } from "@mlpal/harness-protocol";
+import { HOME_LIMITS, SYSTEM, type HomeBlockNeed, type HomeRefreshError } from "@mlpal/harness-protocol";
 import { createPolicy } from "../permission/engine";
 import { type HomeToolCall, scriptCommand } from "../profile/ui";
 import { type PinOptions, pinnedCommand, scrubForIsolation } from "./home-isolate";
@@ -37,7 +37,20 @@ export interface HomeScript {
 
 export type ScriptOutcome =
   | { ok: true; stdout: string; ms: number; stderrBytes: number; stderrTail: string }
-  | { ok: false; error: Exclude<HomeRefreshError, "not_json" | "invalid_block"> | "cancelled"; detail: string; ms: number; exitCode?: number; stderrBytes: number; stderrTail: string; /** With `trust_lost` (0.39.0): the digest of what changed. */ trustDigest?: string };
+  | {
+      ok: false;
+      error: Exclude<HomeRefreshError, "not_json" | "invalid_block"> | "cancelled";
+      detail: string;
+      ms: number;
+      exitCode?: number;
+      stderrBytes: number;
+      stderrTail: string;
+      /** With `trust_lost` (0.39.0): the digest of what changed. */
+      trustDigest?: string;
+      /** What the host found missing for this run (HomePython's `need`): the resolver shows the block's `needs`, not a
+       *  bare exit code. */
+      needs?: HomeBlockNeed[];
+    };
 
 export type HomeScriptRunner = (script: HomeScript) => Promise<ScriptOutcome>;
 
@@ -46,9 +59,11 @@ export type HomeScriptRunner = (script: HomeScript) => Promise<ScriptOutcome>;
  * stub, which opens the Store or prints a hint and exits non-zero):
  * - `argv`: an interpreter the host vouches for, with its leading arguments, runs the script instead;
  * - `missing`: the host has none; `python3` runs as before, and a run that fails to start or exits non-zero says this
- *   too, so the failure names what is missing rather than only an exit code.
+ *   too, so the failure names what is missing rather than only an exit code. With `need`, what would meet it (a CLI the
+ *   host can install): such a failure carries it as `needs`, which the home draws as the block's need (Windows, 17 Dec:
+ *   "exit_code 49" was all the log and the page said, the Store's stub's exit).
  */
-export type HomePython = { argv: readonly [string, ...string[]] } | { missing: string };
+export type HomePython = { argv: readonly [string, ...string[]] } | { missing: string; need?: HomeBlockNeed };
 
 export interface HomeScriptRunnerOptions {
   /** Required: without it a child would inherit the engine's own environment, which no HOP code may see. */
@@ -107,7 +122,9 @@ export function createHomeScriptRunner(opts: HomeScriptRunnerOptions): HomeScrip
     }
     if (script.signal?.aborted) return { ok: false, error: "cancelled", detail: "no one waits for it", ms: 0, stderrBytes: 0, stderrTail: "" };
     const outcome = await spawnScript(command, opts.exec, opts.cwd, timeoutMs, maxBytes, started, script.signal, opts.pinned === true, script.stdin);
-    if (python && "missing" in python && !outcome.ok && (outcome.error === "exit_nonzero" || outcome.error === "not_started")) return { ...outcome, detail: `${outcome.detail}; ${python.missing}` };
+    if (python && "missing" in python && !outcome.ok && (outcome.error === "exit_nonzero" || outcome.error === "not_started")) {
+      return { ...outcome, detail: `${outcome.detail}; ${python.missing}`, ...(python.need ? { needs: [{ ...python.need }] } : {}) };
+    }
     return outcome;
   };
 }

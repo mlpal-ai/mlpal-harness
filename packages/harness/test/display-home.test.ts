@@ -346,6 +346,42 @@ describe("HomeResolver", () => {
     });
   });
 
+  describe("a need the host found on a failed run (Windows, 17 Dec: exit 49 from the Store's python3, said nowhere)", () => {
+    const need = { kind: "binary" as const, name: "mlpal", state: "absent" as const, setup: "yodex tools install mlpal" };
+    const lacking: ScriptOutcome = { ok: false, error: "exit_nonzero", detail: "exited with code 49; no Python", ms: 40, exitCode: 49, stderrBytes: 153, stderrTail: "", needs: [need] };
+
+    test("the block carries the need, not an error; the log line names it beside the exit code", async () => {
+      const log = new CapturingLogger();
+      const r = new HomeResolver({ scripts: "run", hop: { ...HOP, ui: { starters: [], home: { blocks: [block("hops")] } } }, run: tableRunner({ hops: () => lacking }), cacheDir: cache, now, logger: log });
+      const u = updates(1);
+      r.get(u.push);
+      const got = (await u.done)[0]!;
+      expect(got.error).toBeUndefined();
+      expect(got.needs).toEqual([need]);
+      expect(got.display).toMatchObject({ level: "text", status: "fallback_only", fallback: { text: "Needs mlpal on this computer. yodex tools install mlpal" } });
+      expect(log.lines.find((l) => l.msg === "home.block.refresh_failed")?.fields).toMatchObject({ error: "exit_nonzero", exit_code: 49, needs: ["binary:mlpal:absent"] });
+      expect(log.lines.some((l) => l.msg === "home.block.needs")).toBe(true);
+    });
+
+    test("on a refresh, the last good block stays (stale) under the need; Try again runs it at once", async () => {
+      let n = 0;
+      const run = tableRunner({ hops: () => (++n === 1 ? ok(output("hops")) : lacking) });
+      const r = new HomeResolver({ scripts: "run", hop: { ...HOP, ui: { starters: [], home: { blocks: [block("hops")] } } }, run, cacheDir: cache, now });
+      const first = updates(1);
+      r.get(first.push);
+      await first.done;
+      clock += 60_000;
+      const again = updates(1);
+      r.get(again.push);
+      const got = (await again.done)[0]!;
+      expect(got).toMatchObject({ stale: true, needs: [need], display: { level: "block" } });
+      expect(got.error).toBeUndefined();
+      const retried = updates(1);
+      expect(r.get(retried.push, undefined, { retry: "hops" }).retry?.outcome).toBe("started");
+      await retried.done;
+    });
+  });
+
   describe("a person's Try again (get_home.retry, HomeRetry)", () => {
     test("on a failed block it runs now, inside the 60 s floor; the answer says started and the update follows", async () => {
       let next: () => ScriptOutcome = () => failed("exit_nonzero");
@@ -626,6 +662,16 @@ describe("createHomeScriptRunner: real scripts, through the ExecPolicy", () => {
       expect(await createHomeScriptRunner({ exec: exec(PATHONLY), cwd: dir, python: () => ({ missing: hint }) })({ block: "w", scriptPath: works })).toMatchObject({ ok: true });
       const sh = script("fails.sh", "exit 4\n");
       expect(await createHomeScriptRunner({ exec: exec(PATHONLY), cwd: dir, python: () => ({ missing: hint }) })({ block: "s", scriptPath: sh })).toMatchObject({ detail: "exited with code 4" });
+    });
+
+    test("missing with a need: a failure carries it as needs; a success and a .sh script do not", async () => {
+      const need = { kind: "binary" as const, name: "mlpal", state: "absent" as const, setup: "yodex tools install mlpal" };
+      const python = () => ({ missing: "no Python for home scripts here", need });
+      const fails = script("stub.py", "raise SystemExit(49)\n");
+      const r = await createHomeScriptRunner({ exec: exec(PATHONLY), cwd: dir, python })({ block: "f", scriptPath: fails });
+      expect(r).toMatchObject({ ok: false, error: "exit_nonzero", exitCode: 49, needs: [need] });
+      expect(await createHomeScriptRunner({ exec: exec(PATHONLY), cwd: dir, python })({ block: "w", scriptPath: script("ok.py", "print('{}')\n") })).not.toHaveProperty("needs");
+      expect(await createHomeScriptRunner({ exec: exec(PATHONLY), cwd: dir, python })({ block: "s", scriptPath: script("no.sh", "exit 4\n") })).not.toHaveProperty("needs");
     });
 
     test("undefined from the call, or no option: python3, byte for byte as before", async () => {

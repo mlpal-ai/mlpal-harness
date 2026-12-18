@@ -5,6 +5,7 @@ import {
   DISPLAY_CATALOG,
   HOME_BLOCK_KINDS,
   HOME_LIMITS,
+  HOME_NEEDS_LIMITS,
   isBlockKind,
   type BlockDisplay,
   type DisplayKind,
@@ -309,7 +310,9 @@ export class HomeResolver {
         this.log.info("home.block.cancelled", { hop: this.hopLabel, block: b.id, ms: ran.ms });
         return;
       }
-      this.log.warn("home.block.refresh_failed", { hop: this.hopLabel, block: b.id, error: ran.error, ms: ran.ms, stderr_bytes: ran.stderrBytes, ...(ran.exitCode !== undefined ? { exit_code: ran.exitCode } : {}) });
+      this.log.warn("home.block.refresh_failed", { hop: this.hopLabel, block: b.id, error: ran.error, ms: ran.ms, stderr_bytes: ran.stderrBytes, ...(ran.exitCode !== undefined ? { exit_code: ran.exitCode } : {}), ...(ran.needs?.length ? { needs: needRefs(ran.needs) } : {}) });
+      // The host named what this run lacked (HomePython's need): the block says that need, as a declared one is said.
+      if (ran.needs?.length) return this.unmet(b, ran.needs.slice(0, HOME_NEEDS_LIMITS.perBlock));
       return this.fail(b, ran.error, undefined, ran.trustDigest);
     }
     const out = checkHomeOutput(b, ran.stdout);
@@ -345,13 +348,14 @@ export class HomeResolver {
     this.fallbackOnly(b, e, fallback);
   }
 
-  /** 0.41.0: the block was not run because something it needs is not here. Not a failure: no `error`; the last good
-   *  block stays (stale), and a block with none carries the first need's sentence as its text, for an older client. */
+  /** 0.41.0: the block was not run because something it needs is not here, or ran and failed for want of what the
+   *  host found missing (ScriptOutcome.needs). Not a failure: no `error`; the last good block stays (stale), and a block
+   *  with none carries the first need's sentence as its text, for an older client. */
   private unmet(b: HopUiBlock, needs: HomeBlockNeed[]): void {
     const e = this.entries.get(b.id)!;
     Object.assign(e, { needs, error: undefined, trustDigest: undefined, current: false });
     this.metrics.increment("home.refresh", 1, { outcome: "needs" });
-    this.log.info("home.block.needs", { hop: this.hopLabel, block: b.id, needs: needs.map((n) => `${n.kind}:${n.name}:${n.state}`) });
+    this.log.info("home.block.needs", { hop: this.hopLabel, block: b.id, needs: needRefs(needs) });
     if (e.goodAt !== null) return;
     const first = needs[0]!;
     this.fallbackOnly(b, e, [homeNeedSentence(first), first.setup].filter(Boolean).join(" "));
@@ -408,6 +412,9 @@ export class HomeResolver {
     }
   }
 }
+
+/** Needs as the log names them: `kind:name:state`. */
+const needRefs = (needs: readonly HomeBlockNeed[]): string[] => needs.map((n) => `${n.kind}:${n.name}:${n.state}`);
 
 /** A first run worth one more (HOME_LIMITS.slowFirstFailureMs): it timed out, or the script or tool failed after a
  *  long time. A refusal that is no cold start (denied, not trusted, no script, cancelled) is not. */

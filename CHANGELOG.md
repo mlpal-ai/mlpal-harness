@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### A home block that failed for want of what the host found missing says that need (2026-12-18)
+
+- `HomePython`'s `missing` may carry a `need` (`HomeBlockNeed`: what would meet it). A `.py` run that then fails to
+  start or exits non-zero carries it as `ScriptOutcome.needs`, and `HomeResolver` shows the block's `needs` (no
+  `error`; the last good block stays, stale) instead of a bare failure. `home.block.refresh_failed` names the needs
+  beside the exit code. Found on Windows: with no Python for home scripts the Store's `python3` stub exited 49, and the
+  log line and the page said only that; the detail naming the cause reached neither. Protocol unchanged (0.41.0's
+  `needs`, which every client that offers `home_needs` draws).
+
 ### A HOP's home runs on Windows: the person's trust decides, and a host may name the Python (2026-12-17)
 
 - `homeTrust`: on a platform with no uid (Windows), a `user` HOP is no longer refused before the person's trust is

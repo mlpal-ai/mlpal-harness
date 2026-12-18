@@ -131,7 +131,8 @@ export interface HomeBlock {
    *  `trust_live` (live-blocks.ts). */
   trust_digest?: string;
   /** 0.41.0 (home-needs.ts, capability `home_needs`): the newest refresh did not run the block because something it
-   *  needs is not here, one entry per unmet need (at most HOME_NEEDS_LIMITS.perBlock). Not an error: `error` is
+   *  needs is not here, or its run failed for want of something the host found missing (a `.py` block on a computer
+   *  with no Python for it), one entry per unmet need (at most HOME_NEEDS_LIMITS.perBlock). Not an error: `error` is
    *  absent. `display` is the last good block (`stale`), or, when there is none, the first need's sentence as the text
    *  fallback (what an older client draws). Absent once the needs are met. */
   needs?: HomeBlockNeed[];
