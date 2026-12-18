@@ -87,4 +87,41 @@ describe.skipIf(process.platform === "win32")("the reaper", () => {
       }
     }
   }, 20_000);
+
+  test("a host that listens starts the reaper before it listens: the first command starts none, and a restart is told", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "yodex-reaper-eager-"));
+    const script = join(dir, "host.ts");
+    writeFileSync(
+      script,
+      `import { spawnTree, startProcessReaper } from ${JSON.stringify(join(import.meta.dir, "..", "src", "tools", "process-tree.ts"))};
+       const reapers = () => Bun.spawnSync(["ps", "-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "args="]).stdout.toString().split("\\n")
+         .map((l) => l.trim().split(/\\s+/)).filter((f) => Number(f[1]) === process.pid && f.includes("yodex-reaper")).map((f) => Number(f[0]));
+       const run = async () => { const c = spawnTree(["/bin/sh", "-c", "exit 0"], { stdio: "ignore" }, "ownGroup"); await new Promise((r) => c.once("exit", r)); };
+       let restarts = 0;
+       const before = reapers();
+       const runs = startProcessReaper({ restarted: () => void restarts++ });
+       const eager = reapers();
+       await run();
+       const afterCommand = reapers();
+       const restartsBeforeKill = restarts;
+       for (const p of eager) process.kill(p, "SIGKILL");
+       const t0 = Date.now();
+       while (reapers().length && Date.now() - t0 < 3000) await Bun.sleep(20);
+       await Bun.sleep(50);
+       await run();
+       console.log(JSON.stringify({ runs, before, eager, afterCommand, restartsBeforeKill, restarts, afterRestart: reapers() }));
+       for (const p of reapers()) process.kill(p, "SIGKILL");`,
+    );
+    const host = Bun.spawn(["bun", script], { stdout: "pipe", stderr: "inherit" });
+    const out = JSON.parse((await new Response(host.stdout).text()).trim()) as { runs: boolean; before: number[]; eager: number[]; afterCommand: number[]; restartsBeforeKill: number; restarts: number; afterRestart: number[] };
+    await host.exited;
+    expect(out.runs).toBe(true);
+    expect(out.before).toEqual([]);
+    expect(out.eager.length).toBe(1);
+    expect(out.afterCommand).toEqual(out.eager);
+    expect(out.restartsBeforeKill).toBe(0);
+    expect(out.restarts).toBe(1);
+    expect(out.afterRestart.length).toBe(1);
+    expect(out.afterRestart[0]).not.toBe(out.eager[0]);
+  }, 20_000);
 });

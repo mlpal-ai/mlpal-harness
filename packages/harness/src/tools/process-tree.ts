@@ -158,6 +158,30 @@ exit 0`;
 const reaped = new Set<string>();
 type Reaper = { write(line: string): void };
 let reaper: Reaper | null | undefined;
+/** Reapers started in this process; a second one is a restart. */
+let reapersStarted = 0;
+
+export interface ReaperHooks {
+  /** A reaper is about to start again after the one before it ended. On Windows it inherits every socket this process
+   *  has open at that moment (see startProcessReaper), so a host that listens says how many it had. */
+  restarted?: () => void;
+}
+let reaperHooks: ReaperHooks = {};
+
+/**
+ * Start the reaper now rather than at the first command. A host that listens calls this before it listens: on Windows a
+ * child inherits every inheritable handle of its parent (CreateProcess with bInheritHandles), and Bun before 1.4 makes
+ * its sockets inheritable (oven-sh/bun#36936), so a reaper started by the first command, which runs for the engine's
+ * life, kept every connection open at that moment. The browser went on reusing those after Bun's idle close, which never
+ * reached it, until its six connections to the engine all hung (measured on Windows, 0.12.4). Lazy start stays the
+ * default for a host that never listens. `hooks`, when given, replace the ones before. Returns whether a reaper runs
+ * (false: no shell to run it in).
+ */
+export function startProcessReaper(hooks?: ReaperHooks): boolean {
+  if (hooks) reaperHooks = hooks;
+  if (reaper === undefined) reaper = startReaper();
+  return reaper !== null;
+}
 
 function reaperWrite(line: string): void {
   // a reaper started now is given the whole register, this change included
@@ -169,6 +193,7 @@ function reaperWrite(line: string): void {
  *  the event loop, so a SIGKILL in between would leave the command unregistered (measured with a kill right after the
  *  spawn: leaked in two of three tries). */
 function startReaper(): Reaper | null {
+  if (reapersStarted++ > 0) reaperHooks.restarted?.();
   const win = process.platform === "win32";
   const shell = win ? systemHost.gitBash() : "/bin/sh";
   if (shell === null) return null;

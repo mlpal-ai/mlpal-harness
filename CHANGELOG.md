@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### A host that listens can start the reaper before it listens (2026-12-18)
+
+- `startProcessReaper(hooks?)`: starts the process reaper now instead of at the first command; idempotent, returns
+  whether one runs. `ReaperHooks.restarted` is called when a reaper starts again after the one before it ended. Found
+  on Windows: a child inherits every inheritable handle, Bun before 1.4 makes its sockets inheritable
+  (oven-sh/bun#36936), and the reaper started by the first home script during a page load kept the browser's
+  connections; after Bun's idle close the browser reused them and every request to the engine hung. Hosts that never
+  call it start the reaper lazily, as before.
+
 ### A home block that failed for want of what the host found missing says that need (2026-12-18)
 
 - `HomePython`'s `missing` may carry a `need` (`HomeBlockNeed`: what would meet it). A `.py` run that then fails to
