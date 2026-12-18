@@ -582,6 +582,62 @@ describe("createHomeScriptRunner: real scripts, through the ExecPolicy", () => {
     expect(allowed.ok).toBe(true);
   });
 
+  describe("a host's Python for .py scripts (HomePython: Windows, where python3 is the Store's stub)", () => {
+    /** A stand-in interpreter that records its argv and runs the script with the real python3. */
+    function fakePython(): { path: string; argvFile: string } {
+      const argvFile = join(dir, "py-argv");
+      const path = join(dir, "host python");
+      writeFileSync(path, `#!/bin/sh\nprintf '%s\\n' "$@" > '${argvFile}'\nshift 3\nexec python3 "$@"\n`);
+      chmodSync(path, 0o755);
+      return { path, argvFile };
+    }
+
+    test("argv: the .py script runs with the host's interpreter and its flags; .sh and an executable keep theirs", async () => {
+      const { path, argvFile } = fakePython();
+      const p = script("it's here.py", "print('{}')\n");
+      const seen: string[][] = [];
+      let asked = 0;
+      const python = () => (asked++, { argv: [path, "-I", "-B", "-X"] as const });
+      const r = await createHomeScriptRunner({ exec: exec(PATHONLY, seen), cwd: dir, python })({ block: "p", scriptPath: p });
+      expect(r.ok && r.stdout.trim()).toBe("{}");
+      expect(readFileSync(argvFile, "utf8").split("\n").slice(0, -1)).toEqual(["-I", "-B", "-X", p]);
+      expect(seen).toEqual([["/bin/bash", "-c", `'${path}' '-I' '-B' '-X' '${p.replace(/'/g, `'\\''`)}'`]]);
+      const sh = script("a.sh", "echo '{}'\n");
+      expect((await createHomeScriptRunner({ exec: exec(PATHONLY), cwd: dir, python })({ block: "s", scriptPath: sh })).ok).toBe(true);
+      expect(asked).toBe(1);
+    });
+
+    test("argv: the HOP's rules still judge the line as the author wrote it (python3 '<path>')", async () => {
+      const { path, argvFile } = fakePython();
+      const p = script("home.py", "print('{}')\n");
+      const denied = await createHomeScriptRunner({ exec: exec(PATHONLY), cwd: dir, deny: ["Bash(python3 *)"], python: () => ({ argv: [path, "-I", "-B", "-X"] }) })({ block: "h", scriptPath: p });
+      expect(denied).toMatchObject({ ok: false, error: "denied", detail: expect.stringContaining('denied by rule "Bash(python3 *)"') });
+      expect(existsSync(argvFile)).toBe(false);
+    });
+
+    test("missing: python3 runs as before, and a failure says what is missing; a success says nothing more", async () => {
+      const hint = "no Python for home scripts here: needs the mlpal CLI: yodex tools install mlpal";
+      const seen: string[][] = [];
+      const fails = script("fails.py", "raise SystemExit(9)\n");
+      const r = await createHomeScriptRunner({ exec: exec(PATHONLY, seen), cwd: dir, python: () => ({ missing: hint }) })({ block: "f", scriptPath: fails });
+      expect(r).toMatchObject({ ok: false, error: "exit_nonzero", exitCode: 9, detail: `exited with code 9; ${hint}` });
+      expect(seen).toEqual([["/bin/bash", "-c", `python3 '${fails}'`]]);
+      const works = script("works.py", "print('{}')\n");
+      expect(await createHomeScriptRunner({ exec: exec(PATHONLY), cwd: dir, python: () => ({ missing: hint }) })({ block: "w", scriptPath: works })).toMatchObject({ ok: true });
+      const sh = script("fails.sh", "exit 4\n");
+      expect(await createHomeScriptRunner({ exec: exec(PATHONLY), cwd: dir, python: () => ({ missing: hint }) })({ block: "s", scriptPath: sh })).toMatchObject({ detail: "exited with code 4" });
+    });
+
+    test("undefined from the call, or no option: python3, byte for byte as before", async () => {
+      const p = script("same.py", "print('{}')\n");
+      for (const python of [undefined, () => undefined]) {
+        const seen: string[][] = [];
+        await createHomeScriptRunner({ exec: exec(PATHONLY, seen), cwd: dir, ...(python ? { python } : {}) })({ block: "s", scriptPath: p });
+        expect(seen).toEqual([["/bin/bash", "-c", `python3 '${p}'`]]);
+      }
+    });
+  });
+
   test("a lease's release that removed something fails the script (the sandbox's R22d)", async () => {
     const p = script("ok.sh", "echo '{}'\n");
     const reverting: ExecPolicy = { ...exec(PATHONLY), lease: () => ({ env: PATHONLY, release: () => [".git/hooks/pre-commit"] }) };

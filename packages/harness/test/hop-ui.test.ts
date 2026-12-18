@@ -141,6 +141,28 @@ describe("hop.yaml ui: accepted", () => {
     expect(scriptCommand("/h/ui/a.sh")).toBe("/bin/bash '/h/ui/a.sh'");
     expect(scriptCommand("/h/it's/bin")).toBe(`'/h/it'\\''s/bin'`);
   });
+
+  test("scriptCommand with a host's Python: only a .py script takes it; without one the line is unchanged", () => {
+    const py = ["C:\\Program Files\\MLPal\\cli\\python\\python.exe", "-I"] as const;
+    expect(scriptCommand("C:\\Users\\Jane Doe\\a.py", py)).toBe(`'C:\\Program Files\\MLPal\\cli\\python\\python.exe' '-I' 'C:\\Users\\Jane Doe\\a.py'`);
+    expect(scriptCommand("/h/ui/a.sh", py)).toBe("/bin/bash '/h/ui/a.sh'");
+    expect(scriptCommand("/h/ui/bin", py)).toBe("'/h/ui/bin'");
+    expect(scriptCommand("/h/ui/a.py", undefined)).toBe("python3 '/h/ui/a.py'");
+  });
+
+  // On Windows a home script's line runs under Git Bash (tools/shell.ts commandShell), never cmd.exe: bash's own
+  // word splitting must give back each path whole, a space and an apostrophe included.
+  test("bash splits a host-Python line into exactly the interpreter, its flags and the script, spaces and apostrophes kept", () => {
+    const python = "C:\\Users\\Jane O'Neil Doe\\.yodex\\tools\\mlpal\\0.9.13\\python\\python.exe";
+    const script = "C:\\Users\\Jane O'Neil Doe\\.yodex\\hops\\mlpal\\0.2.13\\ui\\home\\hops.py";
+    const prefix = "pycache_prefix=C:\\Users\\Jane O'Neil Doe\\.yodex\\home-cache\\local\\pycache";
+    const line = scriptCommand(script, [python, "-I", "-B", "-X", prefix]);
+    const r = Bun.spawnSync(["/bin/bash", "-c", `printf '%s\\0' ${line}`]);
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.toString().split("\0").slice(0, -1)).toEqual([python, "-I", "-B", "-X", prefix, script]);
+    const plain = Bun.spawnSync(["/bin/bash", "-c", `printf '%s\\0' ${scriptCommand(script)}`]);
+    expect(plain.stdout.toString().split("\0").slice(0, -1)).toEqual(["python3", script]);
+  });
 });
 
 describe("hop.yaml ui.detail: the most a hosted user may see", () => {

@@ -12,14 +12,21 @@ import { dirname, join } from "node:path";
  * home-trust calls this with `withParent: true` (a HOP's version directory sits in a root-owned name directory);
  * plugins call it with the default (a pack's parent, ~/.yodex/plugins, is the person's: web installs land there).
  */
-/** `byUser`: the tree could be checked, and a file in it is not the image's. */
-export type VendoredCheck = { vendored: true } | { vendored: false; why: string; byUser?: true };
+/**
+ * Why a tree is not vendored, by what its owners say:
+ * - `user`: they could be checked, and a path in the tree is not the image's (this user's, or writable by group or
+ *   other);
+ * - `no_uid`: this platform has no uid (Windows), so ownership says nothing either way and the tree was not looked at;
+ * - `unknown`: the check could not be made or would prove nothing (the engine is root, the tree cannot be read whole,
+ *   it is too large, a path cannot be stat'ed).
+ */
+export type VendoredCheck = { vendored: true } | { vendored: false; owner: "user" | "no_uid" | "unknown"; why: string };
 
 export interface VendoredOptions {
   /** Also require the directory's parent to pass. */
   withParent?: boolean;
-  /** This process's uid; default process.getuid(). */
-  uid?: number;
+  /** This process's uid; default process.getuid(). `null`: this platform has none (as process.getuid is on Windows). */
+  uid?: number | null;
   /** Owner and mode of a path (after links); default fs.statSync. */
   stat?: (path: string) => { uid: number; mode: number };
 }
@@ -33,9 +40,9 @@ export function rootOwnedReadOnly(s: { uid: number; mode: number }): boolean {
 }
 
 export function vendoredTree(dir: string, opts: VendoredOptions = {}): VendoredCheck {
-  const uid = opts.uid ?? process.getuid?.();
-  if (uid === undefined) return { vendored: false, why: "file ownership cannot be checked on this platform" };
-  if (uid === 0) return { vendored: false, why: "the engine runs as root, so root-owned files say nothing about who put them there" };
+  const uid = opts.uid !== undefined ? opts.uid : process.getuid?.();
+  if (uid === undefined || uid === null) return { vendored: false, owner: "no_uid", why: "file ownership cannot be checked on this platform" };
+  if (uid === 0) return { vendored: false, owner: "unknown", why: "the engine runs as root, so root-owned files say nothing about who put them there" };
   const stat = opts.stat ?? ((path: string) => statSync(path));
   let root: string;
   let entries: string[];
@@ -43,17 +50,17 @@ export function vendoredTree(dir: string, opts: VendoredOptions = {}): VendoredC
     root = realpathSync(dir);
     entries = readdirSync(root, { recursive: true }) as string[];
   } catch {
-    return { vendored: false, why: "the directory cannot be read" };
+    return { vendored: false, owner: "unknown", why: "the directory cannot be read" };
   }
-  if (entries.length > MAX_TREE_ENTRIES) return { vendored: false, why: `over ${MAX_TREE_ENTRIES} files` };
+  if (entries.length > MAX_TREE_ENTRIES) return { vendored: false, owner: "unknown", why: `over ${MAX_TREE_ENTRIES} files` };
   for (const path of [...(opts.withParent ? [dirname(root)] : []), root, ...entries.map((e) => join(root, e))]) {
     let s: { uid: number; mode: number };
     try {
       s = stat(path);
     } catch {
-      return { vendored: false, why: `${path} cannot be checked` };
+      return { vendored: false, owner: "unknown", why: `${path} cannot be checked` };
     }
-    if (!rootOwnedReadOnly(s)) return { vendored: false, why: "written by this user, not vendored by the image", byUser: true };
+    if (!rootOwnedReadOnly(s)) return { vendored: false, owner: "user", why: "written by this user, not vendored by the image" };
   }
   return { vendored: true };
 }

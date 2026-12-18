@@ -21,8 +21,13 @@ import type { Profile } from "../profile/types";
  * - `user` or `project`, installed by the person (0.37.0, protocol hop-install.ts): trusted once the person trusted it,
  *   which the host checks against its own record of name@version and the hash of the HOP's files as they are now
  *   (`personTrusted`); the engine never reads that record, and a HOP never says it of itself.
+ * - `user` on a platform with no uid (Windows): ownership cannot be checked, so nothing is `vendored` there, and the
+ *   person's trust alone decides, as for their own install on POSIX. That is safe because the trust is the digest of
+ *   the HOP's files recorded when the person installed or trusted it, and the host checks the files against it again
+ *   before every script: a change by any writer is a new HOP to the person. What the POSIX owner check adds is telling
+ *   the image's HOP from the person's; Windows has no image that vendors HOPs, so there is nothing for it to tell.
  *
- * Anything that cannot be checked (no uid on this platform, a file that cannot be stat'ed) is not trusted.
+ * Anything else that cannot be checked (the engine running as root, a file that cannot be stat'ed) is not trusted.
  */
 
 export type HomeTrust = { trusted: true; why: "builtin" | "local_dir" | "vendored" | "person" } | { trusted: false; why: string; trustable?: true };
@@ -32,8 +37,8 @@ export interface HomeTrustOptions {
   pathNamedByPerson?: boolean;
   /** The host found the person's trust of this HOP, as its files are now (a `user` or `project` HOP only). Default false. */
   personTrusted?: boolean;
-  /** This process's uid; default process.getuid(). */
-  uid?: number;
+  /** This process's uid; default process.getuid(). `null`: this platform has none (Windows). */
+  uid?: number | null;
   /** Owner and mode of a path (after links); default fs.statSync. */
   stat?: (path: string) => { uid: number; mode: number };
 }
@@ -55,9 +60,11 @@ function userHop(dir: string | null, opts: HomeTrustOptions): HomeTrust {
   if (!dir) return { trusted: false, why: "the HOP has no directory" };
   const v = vendoredTree(dir, { withParent: true, ...(opts.uid !== undefined ? { uid: opts.uid } : {}), ...(opts.stat ? { stat: opts.stat } : {}) });
   if (v.vendored) return { trusted: true, why: "vendored" };
-  // The person may trust only a tree that is theirs: one partly root's (a vendoring gone wrong) stays untrusted.
-  if (!v.byUser) return { trusted: false, why: v.why };
+  // The person may trust only a tree that is theirs, or one on a platform where no owner can be read: a tree whose
+  // owners could not be told (root as the engine, a path that cannot be stat'ed) stays untrusted.
+  if (v.owner === "unknown") return { trusted: false, why: v.why };
   if (opts.personTrusted === true) return { trusted: true, why: "person" };
+  if (v.owner === "no_uid") return { trusted: false, why: "installed under ~/.yodex/hops, and the person has not trusted it as its files are now (file ownership cannot be checked on this platform)", trustable: true };
   return { trusted: false, why: "installed under ~/.yodex/hops by this user (the catalog or an archive), not vendored by the image", trustable: true };
 }
 

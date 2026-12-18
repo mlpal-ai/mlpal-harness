@@ -1,4 +1,5 @@
 import type { ChildProcess } from "node:child_process";
+import { extname } from "node:path";
 import { HOME_LIMITS, SYSTEM, type HomeRefreshError } from "@mlpal/harness-protocol";
 import { createPolicy } from "../permission/engine";
 import { type HomeToolCall, scriptCommand } from "../profile/ui";
@@ -40,6 +41,15 @@ export type ScriptOutcome =
 
 export type HomeScriptRunner = (script: HomeScript) => Promise<ScriptOutcome>;
 
+/**
+ * How the host starts a `.py` script where `python3` on PATH is not a Python (on Windows it is usually the Store's
+ * stub, which opens the Store or prints a hint and exits non-zero):
+ * - `argv`: an interpreter the host vouches for, with its leading arguments, runs the script instead;
+ * - `missing`: the host has none; `python3` runs as before, and a run that fails to start or exits non-zero says this
+ *   too, so the failure names what is missing rather than only an exit code.
+ */
+export type HomePython = { argv: readonly [string, ...string[]] } | { missing: string };
+
 export interface HomeScriptRunnerOptions {
   /** Required: without it a child would inherit the engine's own environment, which no HOP code may see. */
   exec: ExecPolicy;
@@ -56,6 +66,9 @@ export interface HomeScriptRunnerOptions {
   pinned?: boolean;
   /** Test seam for the pin's ownership checks. */
   pin?: PinOptions;
+  /** Asked before each `.py` script that is not pinned (so a Python installed meanwhile is found without a restart);
+   *  absent, or undefined from the call: `python3` from PATH, as the author wrote it. */
+  python?: () => HomePython | undefined;
 }
 
 /** How long a script's pipes stay open after it exited or was killed. */
@@ -75,11 +88,16 @@ export function createHomeScriptRunner(opts: HomeScriptRunnerOptions): HomeScrip
     let command = scriptCommand(script.scriptPath);
     // the rules judge the line as the author wrote it (`python3 '<path>'`), and, pinned, the line that runs too
     const lines = [command];
+    const python = !opts.pinned && extname(script.scriptPath) === ".py" ? opts.python?.() : undefined;
     if (opts.pinned) {
       const pin = pinnedCommand(script.scriptPath, opts.exec.env().PATH, opts.pin);
       if (!pin.ok) return { ok: false, error: "interpreter_not_trusted", detail: pin.detail, ms: 0, stderrBytes: 0, stderrTail: "" };
       command = pin.command;
       lines.push(command);
+    } else if (python && "argv" in python) {
+      // Not judged: the host's interpreter is not the author's code, and one the host installed under its own
+      // configuration directory would be asked as a write there (safety.ts PROTECTED_CONFIG), refusing every block.
+      command = scriptCommand(script.scriptPath, python.argv);
     }
     for (const line of lines) {
       const verdict = await policy({ toolName: "Bash", input: { command: line }, readOnly: true, isEdit: false, principal: SYSTEM, cwd: opts.cwd, ...(opts.roots ? { roots: opts.roots } : {}) });
@@ -88,7 +106,9 @@ export function createHomeScriptRunner(opts: HomeScriptRunnerOptions): HomeScrip
       }
     }
     if (script.signal?.aborted) return { ok: false, error: "cancelled", detail: "no one waits for it", ms: 0, stderrBytes: 0, stderrTail: "" };
-    return spawnScript(command, opts.exec, opts.cwd, timeoutMs, maxBytes, started, script.signal, opts.pinned === true, script.stdin);
+    const outcome = await spawnScript(command, opts.exec, opts.cwd, timeoutMs, maxBytes, started, script.signal, opts.pinned === true, script.stdin);
+    if (python && "missing" in python && !outcome.ok && (outcome.error === "exit_nonzero" || outcome.error === "not_started")) return { ...outcome, detail: `${outcome.detail}; ${python.missing}` };
+    return outcome;
   };
 }
 

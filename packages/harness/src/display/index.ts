@@ -4,7 +4,7 @@ export { foldDisplayHistory, type DisplayHistory } from "./history";
 export { localMediaProbe, probeMedia, type MediaProbe, type MediaRequest } from "./media";
 export { checkHomeOutput, HomeResolver, HomeSlots, type HomeOutput, type HomePrepared, type HomeResolverOptions } from "./home";
 export { blockShape, guardedScript, isLiveKind, LIVE_GUARD_EXIT, LIVE_SCRIPT_SYSTEM, liveRepair, liveScriptDigest, liveScriptRequest, liveSource, parseLiveScript, shapeFault, UNREPEATABLE, type LiveCall, type LiveScriptRequestInput, type LiveSource, type ParsedLiveScript } from "./live-script";
-export { createHomeScriptRunner, type HomeScript, type HomeScriptRunner, type HomeScriptRunnerOptions, type ScriptOutcome } from "./home-script";
+export { createHomeScriptRunner, type HomePython, type HomeScript, type HomeScriptRunner, type HomeScriptRunnerOptions, type ScriptOutcome } from "./home-script";
 export { createHomeToolRunner, homeRunner, hopMarksReadOnly, type HomeToolRunnerOptions } from "./home-tool";
 export { homeTrust, rootOwnedReadOnly, type HomeTrust, type HomeTrustOptions } from "./home-trust";
 export { ISOLATION_SCRUB, pinnedCommand, scrubForIsolation, type PinOptions } from "./home-isolate";

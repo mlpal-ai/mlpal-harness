@@ -336,8 +336,10 @@ const INTERPRETERS: Readonly<Record<string, string>> = { ".py": "python3", ".sh"
 
 const quote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 
-/** The shell line that runs a home script: what the sandbox wraps and what the HOP's deny rules judge. */
-export function scriptCommand(scriptPath: string): string {
+/** The shell line that runs a home script: what the sandbox wraps and what the HOP's deny rules judge. `python`: the
+ *  interpreter and its leading arguments a `.py` script runs with in place of `python3` (home-script.ts HomePython). */
+export function scriptCommand(scriptPath: string, python?: readonly [string, ...string[]]): string {
+  if (python && extname(scriptPath) === ".py") return [...python, scriptPath].map(quote).join(" ");
   const interpreter = INTERPRETERS[extname(scriptPath)];
   return interpreter ? `${interpreter} ${quote(scriptPath)}` : quote(scriptPath);
 }

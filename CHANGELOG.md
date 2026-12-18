@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### A HOP's home runs on Windows: the person's trust decides, and a host may name the Python (2026-12-17)
+
+- `homeTrust`: on a platform with no uid (Windows), a `user` HOP is no longer refused before the person's trust is
+  read. `vendoredTree` now says why a tree is not vendored as a typed `owner` (`user`, `no_uid`, `unknown`; replaces
+  `byUser`), and `no_uid` lets `personTrusted` decide (`why: "person"`, as on macOS; untrusted is `trustable`). Never
+  `vendored` without a uid, so pinned interpreters stay off. The trust is the digest of the HOP's files the host
+  recorded and checks again before every script; the POSIX owner check, which tells the image's HOP from the person's,
+  has nothing to tell on Windows. `uid: null` is the test seam for "no uid". POSIX outcomes are unchanged.
+- `HomeScriptRunnerOptions.python` (`HomePython`): asked before each unpinned `.py` script. `{argv}` runs it with the
+  host's interpreter and flags instead of `python3` (the HOP's rules still judge the author's `python3 '<path>'` line);
+  `{missing}` keeps `python3` and adds what is missing to a failure's detail. `scriptCommand(path, python?)`; without
+  it every line is byte for byte as before. Home scripts still run under Git Bash on Windows, whose quoting the
+  existing single-quote helper is.
+
 ### A home block's cold first run recovers by itself; Try again on a failed block always runs (2026-12-16)
 
 - A block's first run in a resolver that fails slowly (`timeout`, or a non-zero exit or tool error after

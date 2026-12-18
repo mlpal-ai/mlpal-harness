@@ -6,6 +6,7 @@ import type { HomeBlock } from "@mlpal/harness-protocol";
 import { HomeResolver } from "../src/display/home";
 import { createHomeScriptRunner, type HomeScriptRunner } from "../src/display/home-script";
 import { homeTrust } from "../src/display/home-trust";
+import { vendoredTree } from "../src/plugins/vendored";
 import type { HopUi, HopUiBlock } from "../src/profile/ui";
 import type { ExecPolicy } from "../src/tools/types";
 
@@ -109,6 +110,43 @@ describe("homeTrust: a HOP the person installed and trusted (0.37.0 hop_trust)",
     const asRoot = homeTrust({ source: "user", dir: hop, ui: ui() }, { uid: 0, stat: mine, personTrusted: true });
     expect(asRoot).toMatchObject({ trusted: false, why: expect.stringContaining("root") });
     expect(homeTrust({ source: "user", dir: null }, { personTrusted: true }).trusted).toBe(false);
+  });
+});
+
+describe("homeTrust on a platform with no uid (Windows): the person's trust decides, never vendored", () => {
+  const ui = (): HopUi => ({ starters: [], home: { blocks: [scriptBlock("a", "true\n")] } });
+  const noStat = () => {
+    throw new Error("ownership is never read without a uid");
+  };
+
+  test("trusted by the person as its files are now: trusted, why person, as on macOS", () => {
+    expect(homeTrust({ source: "user", dir: hop, ui: ui() }, { uid: null, stat: noStat, personTrusted: true })).toEqual({ trusted: true, why: "person" });
+  });
+
+  test("not trusted by the person, or its files changed since (the host's digest no longer matches): untrusted, trustable, saying why", () => {
+    for (const personTrusted of [undefined, false]) {
+      const t = homeTrust({ source: "user", dir: hop, ui: ui() }, { uid: null, stat: noStat, ...(personTrusted === undefined ? {} : { personTrusted }) });
+      expect(t).toEqual({ trusted: false, why: expect.stringContaining("has not trusted it as its files are now"), trustable: true });
+      expect(t.why).toContain("ownership cannot be checked on this platform");
+    }
+  });
+
+  test("never vendored, even when every path would look like the image's", () => {
+    const rootReadOnly = () => ({ uid: 0, mode: 0o755 });
+    expect(homeTrust({ source: "user", dir: hop, ui: ui() }, { uid: null, stat: rootReadOnly, personTrusted: true })).toEqual({ trusted: true, why: "person" });
+    expect(homeTrust({ source: "user", dir: hop, ui: ui() }, { uid: null, stat: rootReadOnly }).trusted).toBe(false);
+  });
+
+  test("the vendored check says no_uid, typed, not as a sentence to match", () => {
+    expect(vendoredTree(hop, { withParent: true, uid: null })).toEqual({ vendored: false, owner: "no_uid", why: "file ownership cannot be checked on this platform" });
+    expect(vendoredTree(hop, { withParent: true, uid: 1000, stat: () => ({ uid: 1000, mode: 0o755 }) })).toMatchObject({ vendored: false, owner: "user" });
+    expect(vendoredTree(hop, { withParent: true, uid: 0, stat: () => ({ uid: 0, mode: 0o755 }) })).toMatchObject({ vendored: false, owner: "unknown" });
+  });
+
+  test("no directory, a path HOP and a workspace HOP keep their rules", () => {
+    expect(homeTrust({ source: "user", dir: null }, { uid: null, personTrusted: true }).trusted).toBe(false);
+    expect(homeTrust({ source: "path", dir: hop, ui: ui() }, { uid: null, personTrusted: true }).trusted).toBe(false);
+    expect(homeTrust({ source: "project", dir: hop, ui: ui() }, { uid: null })).toMatchObject({ trusted: false, trustable: true });
   });
 });
 
